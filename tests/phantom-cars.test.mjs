@@ -116,6 +116,17 @@ describe("clean-phantom-cars script", () => {
     expect((await Calles.collection.findOne({ _id: insertedId })).coches).toEqual([car._id.toString()]);
   });
 
+  it("keeps a real car stored as an uppercase hex string", async () => {
+    const car = await Cars.create({ modelo: "Ibiza" });
+    const upper = car._id.toString().toUpperCase();
+    const { insertedId } = await Calles.collection.insertOne({ name: "Gran Vía", coches: [upper] });
+
+    const res = await runScript(["--apply"]);
+
+    expect(res.stdout).toBe("No hay coches fantasma: no hay nada que limpiar.\n");
+    expect((await Calles.collection.findOne({ _id: insertedId })).coches).toEqual([upper]);
+  });
+
   it("exits 1 and reports the error when the database is unreachable", async () => {
     const res = await runScript(["--apply"], {
       ...process.env,

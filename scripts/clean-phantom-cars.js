@@ -16,6 +16,9 @@ const Cars = require("../models/Cars.models");
 // Mongoose convierta los valores: así se quitan exactamente los valores guardados,
 // aunque alguien los haya editado a mano (un id como texto, "abc" o null).
 
+// Un id guardado como texto puede estar en mayúsculas: se compara en minúsculas.
+const idKey = (value) => String(value).toLowerCase();
+
 /** Calles con algún coche que ya no existe, con los valores guardados de esos coches. */
 async function findPhantomCars() {
   const calles = await Calles.collection
@@ -32,20 +35,26 @@ async function findPhantomCars() {
     .map((calle) => ({
       calle,
       phantoms: calle.coches.filter(
-        (value) => !(mongoose.isObjectIdOrHexString(value) && existingIds.has(String(value)))
+        (value) => !(mongoose.isObjectIdOrHexString(value) && existingIds.has(idKey(value)))
       ),
     }))
     .filter(({ phantoms }) => phantoms.length > 0);
 }
 
-/** Quita esos valores de la calle y devuelve cuántos se han quitado de verdad. */
+/**
+ * Quita esos valores de la calle y devuelve cuántos se han quitado de verdad.
+ * Se cuentan solo los fantasmas antes y después, para que un coche que la app
+ * aparque o quite a la vez no altere el recuento.
+ */
 async function removePhantoms({ calle, phantoms }) {
-  const after = await Calles.collection.findOneAndUpdate(
+  const before = await Calles.collection.findOneAndUpdate(
     { _id: calle._id },
     { $pull: { coches: { $in: phantoms } } },
-    { returnDocument: "after", projection: { coches: 1 } }
+    { returnDocument: "before", projection: { coches: 1 } }
   );
-  return after ? calle.coches.length - (after.coches || []).length : 0;
+  if (!before) return 0;
+  const phantomKeys = new Set(phantoms.map(idKey));
+  return (before.coches || []).filter((value) => phantomKeys.has(idKey(value))).length;
 }
 
 async function main() {
