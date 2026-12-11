@@ -12,19 +12,40 @@ const MONGO_URI = require("../db/uri");
 const Calles = require("../models/Calles.model");
 const Cars = require("../models/Cars.models");
 
-/** Calles con algún coche que ya no existe, con los ids de esos coches. */
+// Se lee y se escribe con el driver de MongoDB (Calles.collection), sin que
+// Mongoose convierta los valores: así se quitan exactamente los valores guardados,
+// aunque alguien los haya editado a mano (un id como texto, "abc" o null).
+
+/** Calles con algún coche que ya no existe, con los valores guardados de esos coches. */
 async function findPhantomCars() {
-  const calles = await Calles.find({ "coches.0": { $exists: true } }, { name: 1, coches: 1 }).lean();
-  const parkedIds = [...new Set(calles.flatMap((calle) => calle.coches.map(String)))];
+  const calles = await Calles.collection
+    .find({ "coches.0": { $exists: true } }, { projection: { name: 1, coches: 1 } })
+    .toArray();
+  // solo un ObjectId (o su texto) puede ser el id de un coche que exista
+  const parkedIds = [...new Set(calles.flatMap((calle) => calle.coches.map(String)))].filter((id) =>
+    mongoose.isObjectIdOrHexString(id)
+  );
   const existing = await Cars.find({ _id: { $in: parkedIds } }, { _id: 1 }).lean();
   const existingIds = new Set(existing.map((car) => String(car._id)));
 
   return calles
     .map((calle) => ({
       calle,
-      phantomIds: calle.coches.map(String).filter((id) => !existingIds.has(id)),
+      phantoms: calle.coches.filter(
+        (value) => !(mongoose.isObjectIdOrHexString(value) && existingIds.has(String(value)))
+      ),
     }))
-    .filter(({ phantomIds }) => phantomIds.length > 0);
+    .filter(({ phantoms }) => phantoms.length > 0);
+}
+
+/** Quita esos valores de la calle y devuelve cuántos se han quitado de verdad. */
+async function removePhantoms({ calle, phantoms }) {
+  const after = await Calles.collection.findOneAndUpdate(
+    { _id: calle._id },
+    { $pull: { coches: { $in: phantoms } } },
+    { returnDocument: "after", projection: { coches: 1 } }
+  );
+  return after ? calle.coches.length - (after.coches || []).length : 0;
 }
 
 async function main() {
@@ -40,16 +61,20 @@ async function main() {
 
     if (!apply) console.log("Modo simulación: no se ha cambiado nada.");
     let total = 0;
-    for (const { calle, phantomIds } of report) {
-      console.log(`- Calle "${calle.name}" (${calle._id}): ${phantomIds.length} coche(s) que ya no existe(n)`);
-      total += phantomIds.length;
+    let removed = 0;
+    let cleanedStreets = 0;
+    for (const entry of report) {
+      console.log(`- Calle "${entry.calle.name}" (${entry.calle._id}): ${entry.phantoms.length} coche(s) que ya no existe(n)`);
+      total += entry.phantoms.length;
       if (apply) {
-        await Calles.updateOne({ _id: calle._id }, { $pull: { coches: { $in: phantomIds } } });
+        const count = await removePhantoms(entry);
+        removed += count;
+        if (count > 0) cleanedStreets += 1;
       }
     }
 
     if (apply) {
-      console.log(`Quitados ${total} coche(s) fantasma de ${report.length} calle(s).`);
+      console.log(`Quitados ${removed} coche(s) fantasma de ${cleanedStreets} calle(s).`);
     } else {
       console.log(`Total: ${total} coche(s) fantasma en ${report.length} calle(s).`);
       console.log("Para quitarlos, ejecuta: npm run clean:phantom-cars -- --apply");

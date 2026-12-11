@@ -100,7 +100,7 @@ A continuación se detallan los endpoints disponibles.
 
 ### Limpiar coches fantasma
 
-Antes, borrar un coche (`DELETE /api/car/:carId`) no lo sacaba de las calles donde estaba aparcado, así que su plaza quedaba ocupada para siempre. Ahora se saca al borrarlo; este script limpia los que quedaron de antes. Usa `MONGODB_URI` de `env/.env` o, si no existe, el MongoDB local de Docker.
+Antes, borrar un coche (`DELETE /api/car/:carId`) no lo sacaba de las calles donde estaba aparcado, así que su plaza quedaba ocupada para siempre. Ahora se saca al borrarlo; este script limpia los que quedaron de antes. Usa `MONGODB_URI` de `env/.env` o, si no existe, el MongoDB local de Docker. Requiere Node 22.9 o superior (`--env-file-if-exists`).
 
 -   `npm run clean:phantom-cars`: solo muestra qué calles tienen coches que ya no existen. No cambia nada.
 -   `npm run clean:phantom-cars -- --apply`: quita esos coches de las calles.

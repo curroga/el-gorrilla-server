@@ -138,6 +138,31 @@ describe("DELETE /api/car/:carId", () => {
     const coches = (await Calles.findById(calle._id)).coches.map(String);
     expect(coches).toEqual([kept._id.toString()]);
   });
+
+  it("unparks the car from every street, including duplicates", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    const other = new mongoose.Types.ObjectId();
+    const a = await Calles.create({ name: "A", coches: [car._id, other, car._id] });
+    const b = await Calles.create({ name: "B", coches: [car._id] });
+
+    await api().delete(`/api/car/${car._id}`).set("Authorization", auth).expect(200);
+
+    expect((await Calles.findById(a._id)).coches.map(String)).toEqual([other.toString()]);
+    expect((await Calles.findById(b._id)).coches).toHaveLength(0);
+  });
+
+  it("leaves streets unchanged for an unknown car id", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    const unknown = new mongoose.Types.ObjectId();
+    const calle = await Calles.create({ name: "A", coches: [car._id, unknown] });
+
+    const res = await api().delete(`/api/car/${unknown}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([car._id.toString(), unknown.toString()]);
+  });
 });
 
 // Only the owner may read, edit or delete a car by id. Operating on a car
