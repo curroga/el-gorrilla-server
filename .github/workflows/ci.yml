@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# PRs share one group per PR, so a new push cancels the superseded run.
+# Pushes to master get one group per commit, so every commit keeps its result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Do not leave the token in .git/config for later steps (npm scripts).
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # package-lock.json is gitignored, so `npm ci` is not possible.
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      # Tests start their own in-memory MongoDB (mongodb-memory-server)
+      # and set MONGODB_URI / TOKEN_SECRET in tests/setup.mjs.
+      - name: Run tests
+        run: npm run test:run
