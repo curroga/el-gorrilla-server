@@ -2,11 +2,8 @@
 // https://www.npmjs.com/package/mongoose
 const mongoose = require("mongoose");
 
-// ℹ️ Sets the MongoDB URI for our app to have access to it.
-// If no env has been set, we dynamically set it to whatever the folder name was upon the creation of the app
-
-const MONGO_URI =
-  process.env.MONGODB_URI || "mongodb://root:password@127.0.0.1:27017/el-gorrilla-server?authSource=admin";
+// ℹ️ Sets the MongoDB URI for our app to have access to it (MONGODB_URI or the local Docker setup)
+const MONGO_URI = require("./uri");
 
 mongoose
   .connect(MONGO_URI)
