@@ -1,0 +1,39 @@
+# CodeRabbit configuration: https://docs.coderabbit.ai/reference/configuration
+language: es-ES
+tone_instructions: "Directo y técnico. Prioriza bugs, seguridad y contratos de la API sobre el estilo."
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!node_modules/**"
+    - "!package-lock.json"
+  path_instructions:
+    - path: "routes/**"
+      instructions: >-
+        Express 5 + Mongoose API. Check input validation, NoSQL injection
+        (never pass raw req.body/req.query objects into queries), that
+        protected routes use the auth and admin middlewares, and that the
+        status codes are correct (400 invalid input, 401 unauthenticated,
+        403 forbidden, 404 unknown id).
+    - path: "middlewares/**"
+      instructions: >-
+        Authentication and authorization code (express-jwt). Treat any change
+        as security-sensitive: token verification, secrets, and role checks.
+    - path: "models/**"
+      instructions: >-
+        Mongoose schemas. Flag changes that break existing stored documents
+        or the API contract consumed by el-gorrilla-client.
+    - path: "tests/**"
+      instructions: >-
+        Vitest + supertest against mongodb-memory-server. Check that tests
+        assert status codes and response bodies, and cover error cases.
+
+chat:
+  auto_reply: true

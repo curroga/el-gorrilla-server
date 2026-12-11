@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # package-lock.json is gitignored, so `npm ci` is not possible.
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      # Tests start their own in-memory MongoDB (mongodb-memory-server)
+      # and set MONGODB_URI / TOKEN_SECRET in tests/setup.mjs.
+      - name: Run tests
+        run: npm run test:run
