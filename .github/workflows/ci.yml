@@ -28,9 +28,9 @@ jobs:
         with:
           node-version: 22
 
-      # package-lock.json is gitignored, so `npm ci` is not possible.
+      # Install the exact versions pinned in package-lock.json.
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       # Tests start their own in-memory MongoDB (mongodb-memory-server)
       # and set MONGODB_URI / TOKEN_SECRET in tests/setup.mjs.
