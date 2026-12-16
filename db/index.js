@@ -21,6 +21,14 @@ const ready = mongoose.connect(MONGO_URI).then(async (x) => {
 
 ready.catch((err) => {
   console.error("Error connecting to mongo: ", err);
+  // una base de datos con usuarios repetidos (guardados antes de que username fuera
+  // único) no deja crear el índice: se explica qué hacer en vez de solo el código
+  if (err.code === 11000) {
+    console.error(
+      "No se puede crear el índice único: hay usuarios duplicados (mismo username o email). " +
+        "No se ha borrado ni cambiado nada. Consulta \"Usuarios duplicados\" en el README."
+    );
+  }
 });
 
 module.exports = ready;

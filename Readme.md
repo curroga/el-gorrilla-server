@@ -142,6 +142,21 @@ Antes, borrar un coche (`DELETE /api/car/:carId`) no lo sacaba de las calles don
 
 Se puede ejecutar varias veces: si no queda nada que limpiar, no cambia nada.
 
+### Usuarios duplicados
+
+El servidor solo empieza a aceptar peticiones cuando la base de datos está conectada y tiene sus índices, entre ellos el índice único de `username` y el de `email`. Si una base de datos antigua tiene dos usuarios con el mismo `username` (antes no era único), MongoDB no puede crear el índice: el servidor termina con código 1 y el mensaje `No se puede crear el índice único: hay usuarios duplicados`. No borra ni cambia nada.
+
+Para ver los duplicados (en `mongosh`, sobre la base de datos de la API):
+
+```js
+db.users.aggregate([
+  { $group: { _id: "$username", ids: { $push: "$_id" }, emails: { $push: "$email" }, n: { $sum: 1 } } },
+  { $match: { n: { $gt: 1 } } }
+])
+```
+
+Cambia el `username` de todas las cuentas repetidas menos una (por ejemplo `db.users.updateOne({ _id: ObjectId("...") }, { $set: { username: "maria2" } })`) y avisa a esas personas de su nuevo nombre de usuario. Así no se borra ninguna cuenta ni cambian sus ids (coches y favoritos siguen enlazados). Después, arranca el servidor de nuevo.
+
 ## Tests
 
 Tests de integración de la API con **Vitest** y **Supertest**. Cada archivo de tests levanta un MongoDB temporal en memoria (`mongodb-memory-server`) como réplica de un nodo, para que funcionen las transacciones, así que no hace falta Docker ni se tocan los datos reales. La primera ejecución descarga el binario de MongoDB.
