@@ -188,6 +188,7 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
   try {
     // Todo el aparcamiento (o movimiento) va en una transacción: o se aplica
     // entero o no se aplica nada. withTransaction la reintenta si choca con otra.
+    // transaction() devuelve lo que devuelve la función (driver de MongoDB 6 o superior).
     const result = await mongoose.connection.transaction(async (session) => {
       // solo se puede aparcar un coche propio que exista. Además se escribe el
       // coche (parkVersion) para que dos aparcamientos del mismo coche, o un
