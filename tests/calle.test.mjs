@@ -792,7 +792,7 @@ describe("street validation with several invalid fields (S7)", () => {
   });
 });
 
-describe("invalid types on create (S7)", () => {
+describe("invalid street data (S7)", () => {
   it("PATCH with a valid name and an invalid numAparcamientos changes nothing", async () => {
     const { auth } = await loginAs({ username: "adm", role: "admin" });
     const calle = await Calles.create({ name: "C", numAparcamientos: 3, positionMarker: [1, 2] });

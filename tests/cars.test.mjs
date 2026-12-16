@@ -255,7 +255,7 @@ describe("car validation (S7)", () => {
   });
 });
 
-describe("invalid types on create (S7)", () => {
+describe("invalid car data (S7)", () => {
   it("POST with an object as color answers a generic 400 and stores nothing", async () => {
     const { auth } = await loginAs();
 
@@ -264,5 +264,18 @@ describe("invalid types on create (S7)", () => {
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
     expect(await Cars.countDocuments()).toBe(0);
+  });
+
+  // On edit a wrongly typed field without its own message is a bare CastError:
+  // it keeps answering the generic 500 it answered before, and changes nothing.
+  it("PATCH with an object as color keeps the generic 500 and changes nothing", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+
+    const res = await api().patch(`/api/car/${car._id}`).set("Authorization", auth).send({ color: { a: 1 } });
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: "Internal server error. Check the server console" });
+    expect((await Cars.findById(car._id)).color).toBe("rojo");
   });
 });
