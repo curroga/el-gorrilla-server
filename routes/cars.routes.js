@@ -111,7 +111,9 @@ router.patch("/:carId", isAuthenticated, async (req, res, next) => {
       res.status(404).json("Coche no encontrado")
       return;
     }
-    await Cars.findByIdAndUpdate(carId, carUpdate)
+    // runValidators: los mismos requisitos del modelo que al crear (400 si no
+    // se cumplen). Los campos que no llegan (undefined) no se tocan.
+    await Cars.findByIdAndUpdate(carId, carUpdate, { runValidators: true })
 
     res.status(200).json("Coche actualizado")
     

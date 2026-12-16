@@ -98,7 +98,8 @@ describe("unknown street on admin routes", () => {
     const { auth } = await loginAs({ role: "admin" });
     const calle = await createCalle();
     const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ numAparcamientos: "muchos" });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "El número de aparcamientos debe ser un número entero mayor o igual que 0" });
     expect((await Calles.findById(calle._id)).numAparcamientos).toBe(10);
   });
 });
@@ -190,7 +191,7 @@ describe("parking cars on a street", () => {
   it("parks a car once and unparks it", async () => {
     const { user, auth } = await loginAs();
     const calle = await createCalle();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const path = `/api/calle/${calle._id}/coches/${car._id}`;
 
     const park = await api().post(path).set("Authorization", auth);
@@ -208,7 +209,7 @@ describe("parking cars on a street", () => {
   it("computes numOcupados and numLibres from the parked cars", async () => {
     const { user, auth } = await loginAs();
     const calle = await createCalle();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const path = `/api/calle/${calle._id}/coches/${car._id}`;
     const details = () => api().get(`/api/calle/${calle._id}`).set("Authorization", auth);
 
@@ -231,7 +232,7 @@ describe("parking cars on a street", () => {
 
   it("counts the admin adjustment as occupied spaces", async () => {
     const { user, auth } = await loginAs({ role: "admin" });
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calle = await createCalle({ numAparcamientos: 10, coches: [car._id] });
 
     const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ ocupadosExternos: "3" });
@@ -266,7 +267,7 @@ describe("parking cars on a street", () => {
 
   it.each([[-1], [1.5], ["2"]])("counts an invalid legacy numOcupados %j as 0 when reading and parking", async (legacy) => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "León", owner: user._id });
+    const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const { insertedId } = await Calles.collection.insertOne({
       name: "Legacy", numAparcamientos: 1, numOcupados: legacy, coches: [],
     });
@@ -282,8 +283,8 @@ describe("parking cars on a street", () => {
 
   it("rejects parking with 409 when the admin adjustment fills the street", async () => {
     const { user, auth } = await loginAs();
-    const parked = await Cars.create({ modelo: "Ibiza", owner: user._id });
-    const car = await Cars.create({ modelo: "León", owner: user._id });
+    const parked = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
+    const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const calle = await createCalle({ numAparcamientos: 2, ocupadosExternos: 1, coches: [parked._id] });
 
     const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
@@ -295,7 +296,7 @@ describe("parking cars on a street", () => {
 
   it("rejects parking with 409 when a legacy stored numOcupados fills the street", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "León", owner: user._id });
+    const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const { insertedId } = await Calles.collection.insertOne({
       name: "Legacy", numAparcamientos: 2, numOcupados: 2, coches: [],
     });
@@ -308,8 +309,8 @@ describe("parking cars on a street", () => {
 
   it("rejects parking on a full street with 409 and changes nothing", async () => {
     const { user, auth } = await loginAs();
-    const parked = await Cars.create({ modelo: "Ibiza", owner: user._id });
-    const car = await Cars.create({ modelo: "León", owner: user._id });
+    const parked = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
+    const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const calle = await createCalle({ numAparcamientos: 1, coches: [parked._id] });
 
     const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
@@ -321,7 +322,7 @@ describe("parking cars on a street", () => {
 
   it("parks on a legacy street stored without a coches field", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const { insertedId } = await Calles.collection.insertOne({ name: "Legacy", numAparcamientos: 2 });
 
     const res = await api().post(`/api/calle/${insertedId}/coches/${car._id}`).set("Authorization", auth);
@@ -333,7 +334,7 @@ describe("parking cars on a street", () => {
 
   it("parking a car already on a full street is a no-op, not a 409", async () => {
     const { user, auth } = await loginAs();
-    const parked = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const parked = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calle = await createCalle({ numAparcamientos: 1, coches: [parked._id] });
 
     const res = await api().post(`/api/calle/${calle._id}/coches/${parked._id}`).set("Authorization", auth);
@@ -350,7 +351,7 @@ describe("parking ownership and moving (S3, S4)", () => {
   it("rejects parking someone else's car with 404 and changes no street", async () => {
     const { user: owner } = await loginAs({ username: "owner" });
     const { auth } = await loginAs({ username: "other" });
-    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: owner._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
     const calleB = await createCalle({ name: "B" });
 
@@ -375,7 +376,7 @@ describe("parking ownership and moving (S3, S4)", () => {
 
   it("rejects parking on an unknown street with 404 and leaves the car where it was", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
 
     const res = await api().post(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
@@ -387,7 +388,7 @@ describe("parking ownership and moving (S3, S4)", () => {
 
   it("moves a car parked on A to B: it ends on B only and A frees its space", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
     const calleB = await createCalle({ name: "B" });
 
@@ -404,8 +405,8 @@ describe("parking ownership and moving (S3, S4)", () => {
 
   it("rejects moving onto a full street with 409 and keeps the car on A only", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
-    const other = await Cars.create({ modelo: "León", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
+    const other = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
     const calleB = await createCalle({ name: "B", numAparcamientos: 1, coches: [other._id] });
 
@@ -424,7 +425,7 @@ describe("unparking ownership (S5, S6)", () => {
   it("rejects a user who does not own the car with 404 and leaves the street unchanged", async () => {
     const { user: owner } = await loginAs({ username: "owner" });
     const { auth } = await loginAs({ username: "other" });
-    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: owner._id });
     const calle = await createCalle({ coches: [car._id] });
 
     const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
@@ -437,7 +438,7 @@ describe("unparking ownership (S5, S6)", () => {
   it("lets an admin unpark another user's car", async () => {
     const { user: owner } = await loginAs({ username: "owner" });
     const { auth } = await loginAs({ username: "admin", role: "admin" });
-    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: owner._id });
     const calle = await createCalle({ coches: [car._id] });
 
     const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
@@ -461,7 +462,7 @@ describe("unparking ownership (S5, S6)", () => {
 
   it("answers 404 when unparking from an unknown street and changes no street", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
 
     const res = await api().delete(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
@@ -556,7 +557,7 @@ describe("park/move/delete races (S10)", () => {
   // even iterations start with the car on A (a move), odd ones with it unparked
   it("two simultaneous parks or moves of the same car leave it on exactly one street", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A" });
     const calleB = await createCalle({ name: "B" });
     const calleC = await createCalle({ name: "C" });
@@ -580,7 +581,7 @@ describe("park/move/delete races (S10)", () => {
 
   it("a failed write while moving rolls the whole move back", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
     const calleB = await createCalle({ name: "B" });
     const spy = vi.spyOn(Calles, "updateMany").mockRejectedValueOnce(new Error("simulated write failure"));
@@ -602,7 +603,7 @@ describe("park/move/delete races (S10)", () => {
     const calle = await createCalle();
 
     for (let i = 0; i < ITERATIONS; i++) {
-      const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+      const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
 
       // start the park a little later each time (0-3 ms) to walk it across the delete's steps
       const del = api().delete(`/api/car/${car._id}`).set("Authorization", auth).then((r) => r);
@@ -623,7 +624,7 @@ describe("park/move/delete races (S10)", () => {
 
   it("the internal lock written by parking is not sent to clients and does not touch updatedAt", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calle = await createCalle();
     const before = await api().get(`/api/car/${car._id}`).set("Authorization", auth);
 
@@ -640,9 +641,9 @@ describe("park/move/delete races (S10)", () => {
 
   it("four parallel parks on the last free space: exactly one wins, the rest get 409", async () => {
     const { user, auth } = await loginAs();
-    const parked = await Promise.all([1, 2, 3].map((n) => Cars.create({ modelo: `P${n}`, owner: user._id })));
+    const parked = await Promise.all([1, 2, 3].map((n) => Cars.create({ modelo: `P${n}`, matricula: "1234ABC", owner: user._id })));
     const calle = await createCalle({ numAparcamientos: 4, coches: parked.map((c) => c._id) });
-    const cars = await Promise.all([1, 2, 3, 4].map((n) => Cars.create({ modelo: `N${n}`, owner: user._id })));
+    const cars = await Promise.all([1, 2, 3, 4].map((n) => Cars.create({ modelo: `N${n}`, matricula: "1234ABC", owner: user._id })));
 
     const responses = await Promise.all(
       cars.map((car) => api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth))
@@ -659,7 +660,7 @@ describe("park/move/delete races (S10)", () => {
   // Regression probes from the independent verification of T6.
   it("a server-rejected pull while moving rolls the whole move back", async () => {
     const { user, auth } = await loginAs();
-    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [car._id] });
     const calleB = await createCalle({ name: "B" });
     const db = mongoose.connection.db;
@@ -683,7 +684,7 @@ describe("park/move/delete races (S10)", () => {
     const calleA = await createCalle({ name: "A" });
     const calleB = await createCalle({ name: "B" });
     for (let i = 0; i < ITERATIONS; i++) {
-      const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+      const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
       await Calles.updateOne({ _id: calleA._id }, { $set: { coches: [car._id] } });
       const [move, del] = await Promise.all([
         api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth),
@@ -697,8 +698,8 @@ describe("park/move/delete races (S10)", () => {
 
   it("a move and a new park racing for the last space never exceed capacity", async () => {
     const { user, auth } = await loginAs();
-    const moving = await Cars.create({ modelo: "M", owner: user._id });
-    const fresh = await Cars.create({ modelo: "F", owner: user._id });
+    const moving = await Cars.create({ modelo: "M", matricula: "1234ABC", owner: user._id });
+    const fresh = await Cars.create({ modelo: "F", matricula: "1234ABC", owner: user._id });
     const calleA = await createCalle({ name: "A", coches: [moving._id] });
     const calleB = await createCalle({ name: "B", numAparcamientos: 1 });
 
@@ -719,3 +720,131 @@ async function forgedAdminToken() {
   const jwt = createRequire(import.meta.url)("jsonwebtoken");
   return jwt.sign({ _id: unknownId(), role: "admin" }, "not-the-secret", { algorithm: "HS256" });
 }
+
+// S7: invalid street data answers 400 (not 500) and stores nothing.
+describe("street validation (S7)", () => {
+  const NUM_MSG = "El número de aparcamientos debe ser un número entero mayor o igual que 0";
+
+  it.each([
+    ["a missing name", { name: undefined }, "El nombre de la calle es obligatorio"],
+    ["an empty name", { name: "" }, "El nombre de la calle es obligatorio"],
+    ["a missing numAparcamientos", { numAparcamientos: undefined }, "El número de aparcamientos es obligatorio"],
+    ["a negative numAparcamientos", { numAparcamientos: -1 }, NUM_MSG],
+    ["a non-integer numAparcamientos", { numAparcamientos: 1.5 }, NUM_MSG],
+    ["a non-numeric numAparcamientos", { numAparcamientos: "muchos" }, NUM_MSG],
+  ])("POST rejects %s with 400 and stores nothing", async (_case, override, errorMessage) => {
+    const { auth } = await loginAs({ role: "admin" });
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ ...newCalleBody, ...override });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage });
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+
+  it("POST accepts 0 spaces and a numeric string from a form", async () => {
+    const { auth } = await loginAs({ role: "admin" });
+    await api().post("/api/calle").set("Authorization", auth).send({ ...newCalleBody, numAparcamientos: 0 }).expect(201);
+    await api().post("/api/calle").set("Authorization", auth).send({ ...newCalleBody, name: "Alcalá", numAparcamientos: "7" }).expect(201);
+    expect((await Calles.find().sort({ name: 1 })).map((c) => c.numAparcamientos)).toEqual([7, 0]);
+  });
+
+  it.each([
+    ["a negative numAparcamientos", { numAparcamientos: -1 }, NUM_MSG],
+    ["a non-integer numAparcamientos", { numAparcamientos: 2.5 }, NUM_MSG],
+    ["an empty name", { name: "" }, "El nombre de la calle es obligatorio"],
+    ["a null numAparcamientos", { numAparcamientos: null }, "El número de aparcamientos es obligatorio"],
+  ])("PATCH rejects %s with 400 and leaves the street unchanged", async (_case, body, errorMessage) => {
+    const { auth } = await loginAs({ role: "admin" });
+    const calle = await createCalle();
+    const before = await Calles.collection.findOne({ _id: calle._id });
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send(body);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage });
+    expect(await Calles.collection.findOne({ _id: calle._id })).toEqual(before);
+  });
+
+  it("PATCH leaves the omitted fields unchanged", async () => {
+    const { auth } = await loginAs({ role: "admin" });
+    const calle = await createCalle();
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ name: "Alcalá" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe("todo bien, documento actualizado");
+    const stored = await Calles.findById(calle._id);
+    expect(stored).toMatchObject({ name: "Alcalá", numAparcamientos: 10 });
+    expect([...stored.positionMarker]).toEqual([40.42, -3.7]);
+  });
+});
+
+describe("street validation with several invalid fields (S7)", () => {
+  it("POST joins every message in field order", async () => {
+    const { auth } = await loginAs({ role: "admin" });
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ positionMarker: [1, 2] });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      errorMessage: "El nombre de la calle es obligatorio. El número de aparcamientos es obligatorio",
+    });
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+});
+
+describe("invalid street data (S7)", () => {
+  it("PATCH with a valid name and an invalid numAparcamientos changes nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+    const calle = await Calles.create({ name: "C", numAparcamientos: 3, positionMarker: [1, 2] });
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ name: "NEW", numAparcamientos: -3 });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "El número de aparcamientos debe ser un número entero mayor o igual que 0" });
+    const after = await Calles.collection.findOne({ _id: calle._id });
+    expect([after.name, after.numAparcamientos, after.positionMarker]).toEqual(["C", 3, [1, 2]]);
+  });
+
+  // a value of the wrong type in a field without its own message must not echo
+  // Mongoose's English "Cast to ..." text (which repeats the client's input)
+  it("POST with a wrongly typed positionMarker answers a generic 400 and stores nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ name: "P", numAparcamientos: 1, positionMarker: ["abc"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+
+  it("POST with a wrong type and a missing field reports the field and the generic format error", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ numAparcamientos: 1, positionMarker: ["abc"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errorMessage.split(". ").sort()).toEqual(["El nombre de la calle es obligatorio", "Formato de datos no válido"]);
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+
+  it("PATCH with a wrongly typed positionMarker answers a generic 400 and changes nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+    const calle = await Calles.create({ name: "C", numAparcamientos: 3, positionMarker: [1, 2] });
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ positionMarker: ["x"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect((await Calles.collection.findOne({ _id: calle._id })).positionMarker).toEqual([1, 2]);
+  });
+
+  it.each(["post", "delete"])("%s favoritos with a malformed street id answers a generic 400 and changes nothing", async (method) => {
+    const { user, auth } = await loginAs();
+
+    const res = await api()[method]("/api/calle/favoritos/not-an-id").set("Authorization", auth);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect((await User.collection.findOne({ _id: user._id })).favoritos).toEqual([]);
+  });
+});

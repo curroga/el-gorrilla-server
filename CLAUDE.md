@@ -14,7 +14,7 @@ This is a Node.js/Express.js REST API for "El Gorrilla", a parking spot finder a
 
 ### Core Structure
 
-- **Entry Point**: `server.js` imports and starts the Express app from `app.js`
+- **Entry Point**: `server.js` waits for `db/index.js` (connected and indexes built, so the unique username/email index is active) and then starts the Express app from `app.js`; it exits with code 1 if the database cannot be prepared
 - **App Configuration**: `app.js` sets up the Express app, middleware, routes, and error handling
 - **Database**: MongoDB connection configured in `db/index.js` 
 - **Middleware**: Global middleware in `config/index.js`, authentication middleware in `middlewares/auth.middlewares.js`
@@ -28,9 +28,10 @@ All API routes are prefixed with `/api` and organized in `routes/`:
 
 ### Data Models (Mongoose)
 
-- **User**: username, email, password, role (user/admin), favoritos array
-- **Calles**: name, numAparcamientos, numOcupados, numLibres, coches array, positionMarker
-- **Cars**: modelo, matricula, color, owner reference
+- **User**: username (required, unique, trimmed; login is by username), email (required, unique, lowercase), password (bcrypt hash), role (user/admin, default user), favoritos array
+- **Calles**: name (required), numAparcamientos (required, integer >= 0), ocupadosExternos (optional integer >= 0, admin adjustment for cars outside the app), coches array, positionMarker. numOcupados and numLibres are NOT stored: they are virtuals computed from coches, ocupadosExternos and numAparcamientos (legacy streets without ocupadosExternos use their stored numOcupados as the adjustment)
+- **Cars**: modelo (required), matricula (required), color, owner reference, parkVersion (internal transaction lock, `select: false`, never sent to the client)
+- Invalid data on POST/PATCH of /api/calle and /api/car answers 400 `{ errorMessage }` with the schema's Spanish message (Mongoose ValidationError, and CastError with a custom `cast` message, mapped in `error-handling/index.js`). PATCH uses `runValidators: true`; omitted fields stay unchanged. A duplicate username/email on signup (including the E11000 of two simultaneous signups) answers 409.
 
 ### Authentication System
 

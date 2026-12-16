@@ -2,8 +2,14 @@ const mongoose = require("mongoose")
 
 const carsSchema = new mongoose.Schema (
   {
-  modelo: String,
-  matricula: String,
+  modelo: {
+    type: String,
+    required: [true, "El modelo es obligatorio"]
+  },
+  matricula: {
+    type: String,
+    required: [true, "La matrícula es obligatoria"]
+  },
   color: String,
   owner: {
     type: mongoose.Schema.Types.ObjectId,

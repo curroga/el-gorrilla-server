@@ -46,7 +46,7 @@ A continuación se detallan los endpoints disponibles.
 
 | Método | Ruta      | Descripción                            | Requiere Autenticación |
 | :----- | :-------- | :------------------------------------- | :--------------------- |
-| `POST` | `/signup` | Registra un nuevo usuario.             | No                     |
+| `POST` | `/signup` | Registra un nuevo usuario (409 si el username o el email ya existen). | No                     |
 | `POST` | `/login`  | Inicia sesión y devuelve un token JWT. | No                     |
 | `GET`  | `/verify` | Verifica el token del usuario.         | **Sí**                 |
 
@@ -55,13 +55,13 @@ A continuación se detallan los endpoints disponibles.
 | Método   | Ruta                        | Descripción                                | Requiere Autenticación | Solo Admin |
 | :------- | :-------------------------- | :----------------------------------------- | :--------------------- | :--------- |
 | `GET`    | `/`                         | Obtiene todas las calles.                  | **Sí**                 | No         |
-| `POST`   | `/`                         | Crea una nueva calle.                      | **Sí**                 | **Sí**     |
+| `POST`   | `/`                         | Crea una nueva calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
 | `GET`    | `/:calleId`                 | Obtiene los detalles de una calle.         | **Sí**                 | No         |
-| `PATCH`  | `/:calleId`                 | Actualiza una calle.                       | **Sí**                 | **Sí**     |
+| `PATCH`  | `/:calleId`                 | Actualiza una calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
 | `DELETE` | `/:calleId`                 | Elimina una calle.                         | **Sí**                 | **Sí**     |
 | `GET`    | `/favoritos`                | Obtiene las calles favoritas del usuario.  | **Sí**                 | No         |
-| `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos.               | **Sí**                 | No         |
-| `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos.            | **Sí**                 | No         |
+| `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos (400 si el id no es válido). | **Sí**                 | No         |
+| `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos (400 si el id no es válido). | **Sí**                 | No         |
 | `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. | **Sí**                 | No         |
 | `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin.     | **Sí**                 | No         |
 
@@ -70,37 +70,62 @@ A continuación se detallan los endpoints disponibles.
 | Método   | Ruta      | Descripción                         | Requiere Autenticación |
 | :------- | :-------- | :---------------------------------- | :--------------------- |
 | `GET`    | `/`       | Obtiene todos los coches del usuario. | **Sí**                 |
-| `POST`   | `/`       | Crea un nuevo coche para el usuario.  | **Sí**                 |
+| `POST`   | `/`       | Crea un nuevo coche para el usuario (400 si los datos no son válidos). | **Sí**                 |
 | `GET`    | `/:carId` | Obtiene los detalles de un coche.   | **Sí**                 |
-| `PATCH`  | `/:carId` | Actualiza un coche.                 | **Sí**                 |
+| `PATCH`  | `/:carId` | Actualiza un coche (400 si los datos no son válidos). | **Sí**                 |
 | `DELETE` | `/:carId` | Elimina un coche.                   | **Sí**                 |
 
 ## Modelos de Datos
 
 ### User
 
--   `username`: `String`, único y requerido.
--   `email`: `String`, único y requerido.
--   `password`: `String`, requerido.
--   `role`: `String`, enum (`user`, `admin`), por defecto `user`.
+-   `username`: `String`, requerido y único (se quitan los espacios de los extremos). El login es por `username`.
+-   `email`: `String`, requerido y único; se guarda en minúsculas.
+-   `password`: `String`, requerido (se guarda el hash de bcrypt).
+-   `role`: `String`, enum (`user`, `admin`), por defecto `user`. El registro siempre crea usuarios `user`.
 -   `favoritos`: `[ObjectId]`, referencia al modelo `Calles`.
+-   `timestamps`: `true`.
 
 ### Calles
 
 -   `name`: `String`, requerido.
--   `numAparcamientos`: `Number`, requerido.
--   `numOcupados`: `Number`, por defecto `0`.
--   `numLibres`: `Number`, por defecto `0`.
--   `coches`: `[ObjectId]`, referencia al modelo `Cars`.
+-   `numAparcamientos`: `Number`, requerido, entero mayor o igual que `0`.
+-   `ocupadosExternos`: `Number`, opcional, entero mayor o igual que `0`. Plazas ocupadas por coches que no usan la app; lo ajusta el admin con `PATCH /api/calle/:calleId`.
+-   `coches`: `[ObjectId]`, referencia al modelo `Cars` (coches aparcados en la calle).
 -   `positionMarker`: `[Number]`.
+
+`numOcupados` y `numLibres` no se guardan: se calculan al leer la calle y se envían en sus respuestas JSON.
+
+-   `numOcupados` = número de `coches` + `ocupadosExternos`.
+-   `numLibres` = `numAparcamientos` − `numOcupados` (nunca menos de `0`).
+
+Si la API recibe `numOcupados` o `numLibres`, los ignora. En calles antiguas sin `ocupadosExternos`, se usa como ajuste el `numOcupados` que tuvieran guardado.
 
 ### Cars
 
 -   `modelo`: `String`, requerido.
 -   `matricula`: `String`, requerida.
 -   `color`: `String`.
--   `owner`: `ObjectId`, referencia al modelo `User`.
+-   `owner`: `ObjectId`, referencia al modelo `User` (el usuario que lo crea).
+-   `parkVersion`: `Number`, de uso interno (bloqueo de las transacciones al aparcar); nunca se envía al cliente.
 -   `timestamps`: `true`.
+
+### Datos no válidos (400)
+
+Al crear o editar una calle o un coche (`POST`/`PATCH` de `/api/calle` y `/api/car`), si los datos no cumplen el modelo la API responde `400` con `{ errorMessage }` y no guarda nada. Al editar, los campos que no se envían no cambian.
+
+| Caso                                                  | `errorMessage`                                                             |
+| :---------------------------------------------------- | :------------------------------------------------------------------------- |
+| Calle sin `name` (o vacío)                            | `El nombre de la calle es obligatorio`                                     |
+| Calle sin `numAparcamientos` (o `null`)               | `El número de aparcamientos es obligatorio`                                |
+| `numAparcamientos` negativo, decimal o no numérico    | `El número de aparcamientos debe ser un número entero mayor o igual que 0` |
+| Coche sin `modelo` (o vacío)                          | `El modelo es obligatorio`                                                 |
+| Coche sin `matricula` (o vacía)                       | `La matrícula es obligatoria`                                              |
+| Otro campo con un tipo equivocado (p. ej. un objeto en `color`) | `Formato de datos no válido`                                       |
+
+Si fallan varios campos a la vez, los mensajes van juntos separados por `. `.
+
+En el registro (`POST /api/auth/signup`), un `username` o `email` ya usado responde `409` con `El nombre de usuario o el email ya están en uso.`, también si llegan dos registros iguales a la vez.
 
 ## Middlewares
 
@@ -116,6 +141,21 @@ Antes, borrar un coche (`DELETE /api/car/:carId`) no lo sacaba de las calles don
 -   `npm run clean:phantom-cars -- --apply`: quita esos coches de las calles.
 
 Se puede ejecutar varias veces: si no queda nada que limpiar, no cambia nada.
+
+### Usuarios duplicados
+
+El servidor solo empieza a aceptar peticiones cuando la base de datos está conectada y tiene sus índices, entre ellos el índice único de `username` y el de `email`. Si una base de datos antigua tiene dos usuarios con el mismo `username` (antes no era único), MongoDB no puede crear el índice: el servidor termina con código 1 y el mensaje `No se puede crear el índice único: hay usuarios duplicados`. No borra ni cambia nada.
+
+Para ver los duplicados (en `mongosh`, sobre la base de datos de la API):
+
+```js
+db.users.aggregate([
+  { $group: { _id: "$username", ids: { $push: "$_id" }, emails: { $push: "$email" }, n: { $sum: 1 } } },
+  { $match: { n: { $gt: 1 } } }
+])
+```
+
+Cambia el `username` de todas las cuentas repetidas menos una (por ejemplo `db.users.updateOne({ _id: ObjectId("...") }, { $set: { username: "maria2" } })`) y avisa a esas personas de su nuevo nombre de usuario. Así no se borra ninguna cuenta ni cambian sus ids (coches y favoritos siguen enlazados). Después, arranca el servidor de nuevo.
 
 ## Tests
 

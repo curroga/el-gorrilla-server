@@ -3,6 +3,13 @@ import { api, connected, loginAs, User, VALID_PASSWORD } from "./helpers.mjs";
 
 beforeAll(connected);
 
+// In a signup race every response body is checked: the winner's and each conflict's.
+const expectRaceBodies = (responses) => {
+  for (const r of responses) {
+    expect(r.body).toEqual(r.status === 201 ? "Usuario registrado correctamente" : { errorMessage: "El nombre de usuario o el email ya están en uso." });
+  }
+};
+
 const signup = (body) => api().post("/api/auth/signup").send(body);
 const validUser = {
   username: "maria",
@@ -162,5 +169,61 @@ describe("GET /api/auth/verify", () => {
     const res = await req;
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ errorMessage: "Token no valido o no hay token" });
+  });
+});
+
+// S7: username identifies the user at login, so it is required and unique.
+describe("username is required and unique (S7)", () => {
+  it("rejects a signup without the username field with 400 and stores nothing", async () => {
+    const { username, ...withoutUsername } = validUser;
+    const res = await signup(withoutUsername);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Debe llenar todos los campos" });
+    expect(await User.countDocuments()).toBe(0);
+  });
+
+  it("two simultaneous signups with the same username: one 201, one 409, one stored user", async () => {
+    const [a, b] = await Promise.all([
+      signup({ ...validUser, email: "a@test.com" }),
+      signup({ ...validUser, email: "b@test.com" }),
+    ]);
+
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expectRaceBodies([a, b]);
+    expect(await User.countDocuments({ username: "maria" })).toBe(1);
+    expect(await User.countDocuments()).toBe(1);
+  });
+
+  it("the database rejects a second user with the same username", async () => {
+    await User.create({ username: "maria", email: "a@test.com", password: "x" });
+    await expect(User.create({ username: "maria", email: "b@test.com", password: "x" })).rejects.toMatchObject({ code: 11000 });
+    expect(await User.countDocuments()).toBe(1);
+  });
+
+  it("the model requires a username", async () => {
+    await expect(User.create({ email: "a@test.com", password: "x" })).rejects.toMatchObject({ name: "ValidationError" });
+    expect(await User.countDocuments()).toBe(0);
+  });
+});
+
+// Regression probes from the independent verification of T3.
+describe("signup races (S7)", () => {
+  const signup = (username, email) =>
+    api().post("/api/auth/signup").send({ username, email, password: VALID_PASSWORD });
+
+  it("parallel signups with the same email (any case) store one user, the rest 409", async () => {
+    const res = await Promise.all([0, 1, 2, 3, 4].map((i) => signup(`em${i}`, i % 2 ? "Same@a.com" : "same@a.com")));
+
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    expectRaceBodies(res);
+    expect(await User.countDocuments({ email: "same@a.com" })).toBe(1);
+  });
+
+  it("parallel signups with usernames equal after trim store one user", async () => {
+    const res = await Promise.all([signup(" pad", "p1@a.com"), signup("pad", "p2@a.com"), signup("pad ", "p3@a.com")]);
+
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expectRaceBodies(res);
+    expect(await User.countDocuments({ username: "pad" })).toBe(1);
   });
 });

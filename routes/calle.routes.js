@@ -137,7 +137,9 @@ router.patch("/:calleId", isAuthenticated, isAdmin, async (req, res, next) => {
 
   try {
     // editar el documento por su id
-    const updated = await Calles.findByIdAndUpdate(calleId, calleUpdates)
+    // runValidators: los mismos requisitos del modelo que al crear (400 si no
+    // se cumplen). Los campos que no llegan (undefined) no se tocan.
+    const updated = await Calles.findByIdAndUpdate(calleId, calleUpdates, { runValidators: true })
     if (!updated) {
       res.status(404).json("Calle no encontrada")
       return;

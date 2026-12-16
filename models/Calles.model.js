@@ -1,8 +1,22 @@
 const mongoose = require("mongoose")
 
+const { NUM_APARCAMIENTOS_MSG } = require("./messages")
+
 const calleSchema = new mongoose.Schema ({
-  name: String,
-  numAparcamientos: Number,
+  name: {
+    type: String,
+    required: [true, "El nombre de la calle es obligatorio"]
+  },
+  numAparcamientos: {
+    type: Number,
+    required: [true, "El número de aparcamientos es obligatorio"],
+    cast: NUM_APARCAMIENTOS_MSG,
+    min: [0, NUM_APARCAMIENTOS_MSG],
+    validate: {
+      validator: Number.isInteger,
+      message: NUM_APARCAMIENTOS_MSG
+    }
+  },
   // plazas ocupadas por coches que no usan la app; lo ajusta el admin a mano
   ocupadosExternos: {
     type: Number,

@@ -16,8 +16,14 @@ export const api = () => request(app);
 
 export const VALID_PASSWORD = "Password1";
 
-/** Waits until the app's own mongoose connection is open. */
-export const connected = () => mongoose.connection.asPromise();
+/**
+ * Waits until the app's own mongoose connection is open and the unique indexes
+ * exist (they are built in the background, so a test could otherwise run first).
+ */
+export const connected = async () => {
+  await mongoose.connection.asPromise();
+  await Promise.all([User.init(), Calles.init(), Cars.init()]);
+};
 
 /**
  * Creates a user directly (signup cannot create admins) and logs in through

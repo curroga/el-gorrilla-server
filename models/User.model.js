@@ -5,8 +5,9 @@ const userSchema = new Schema(
     username: {
       type: String,
       trim: true,
-      required: false,
-      unique: false
+      // el login es por username: debe identificar a un único usuario
+      required: [true, "El nombre de usuario es obligatorio"],
+      unique: true
     },
     email: {
       type: String,
