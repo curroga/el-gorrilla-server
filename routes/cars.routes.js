@@ -1,5 +1,6 @@
 const router = require("express").Router();
 const Cars = require("../models/Cars.models")
+const Calles = require("../models/Calles.model")
 
 const {isAuthenticated} = require("../middlewares/auth.middlewares.js");
 
@@ -73,9 +74,12 @@ router.delete("/:carId", isAuthenticated, async (req, res, next) => {
       res.status(404).json("Coche no encontrado")
       return;
     }
-    //2. borrar el documento por su Id
-    const response = await Cars.findByIdAndDelete(carId)
-    //3. enviar respuesta al FE
+    //2. sacar el coche de las calles donde esté aparcado para que su plaza quede libre;
+    // se hace antes de borrarlo para que nunca quede en una calle un coche que ya no existe
+    await Calles.updateMany({ coches: carId }, { $pull: { coches: carId } })
+    //3. borrar el documento por su Id
+    await Cars.findByIdAndDelete(carId)
+    //4. enviar respuesta al FE
     res.status(200).json("Coche borrado")
   } catch (error) {
     next(error)

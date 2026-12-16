@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { api, Cars, connected, loginAs, mongoose } from "./helpers.mjs";
+import { api, Calles, Cars, connected, loginAs, mongoose } from "./helpers.mjs";
 
 beforeAll(connected);
 
@@ -108,6 +108,61 @@ describe("DELETE /api/car/:carId", () => {
     expect(res.body).toBe("Coche borrado");
     expect(await Cars.countDocuments()).toBe(0);
   });
+
+  // A deleted car used to stay in calle.coches, so its space never became free.
+  it("frees the space of a parked car", async () => {
+    const { user, auth } = await loginAs();
+    const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10 });
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth).expect(200);
+
+    const res = await api().delete(`/api/car/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect((await Calles.findById(calle._id)).coches).toHaveLength(0);
+    const details = await api().get(`/api/calle/${calle._id}`).set("Authorization", auth);
+    expect(details.body).toMatchObject({ numOcupados: 0, numLibres: 10, coches: [] });
+  });
+
+  it("leaves the other cars parked on the street", async () => {
+    const { user, auth } = await loginAs();
+    const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10 });
+    const deleted = await Cars.create({ ...carBody, owner: user._id });
+    const kept = await Cars.create({ ...carBody, matricula: "9999ZZZ", owner: user._id });
+    for (const car of [deleted, kept]) {
+      await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth).expect(200);
+    }
+
+    await api().delete(`/api/car/${deleted._id}`).set("Authorization", auth).expect(200);
+
+    const coches = (await Calles.findById(calle._id)).coches.map(String);
+    expect(coches).toEqual([kept._id.toString()]);
+  });
+
+  it("unparks the car from every street, including duplicates", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    const other = new mongoose.Types.ObjectId();
+    const a = await Calles.create({ name: "A", coches: [car._id, other, car._id] });
+    const b = await Calles.create({ name: "B", coches: [car._id] });
+
+    await api().delete(`/api/car/${car._id}`).set("Authorization", auth).expect(200);
+
+    expect((await Calles.findById(a._id)).coches.map(String)).toEqual([other.toString()]);
+    expect((await Calles.findById(b._id)).coches).toHaveLength(0);
+  });
+
+  it("leaves streets unchanged for an unknown car id", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    const unknown = new mongoose.Types.ObjectId();
+    const calle = await Calles.create({ name: "A", coches: [car._id, unknown] });
+
+    const res = await api().delete(`/api/car/${unknown}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([car._id.toString(), unknown.toString()]);
+  });
 });
 
 // Only the owner may read, edit or delete a car by id. Operating on a car
@@ -141,5 +196,18 @@ describe("ownership on /api/car/:carId", () => {
     const del = await api().delete(`/api/car/${car._id}`).set("Authorization", intruder);
     expect(del.status).toBe(404);
     expect(await Cars.countDocuments()).toBe(1);
+  });
+
+  it("does not unpark a car when another user tries to delete it", async () => {
+    const { user: owner, auth: ownerAuth } = await loginAs({ username: "ana" });
+    const { auth: intruder } = await loginAs({ username: "luis" });
+    const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10 });
+    const car = await Cars.create({ ...carBody, owner: owner._id });
+    await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", ownerAuth).expect(200);
+
+    const del = await api().delete(`/api/car/${car._id}`).set("Authorization", intruder);
+
+    expect(del.status).toBe(404);
+    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([car._id.toString()]);
   });
 });
