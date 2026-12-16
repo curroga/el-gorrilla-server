@@ -1,6 +1,6 @@
 const mongoose = require("mongoose")
 
-const NUM_APARCAMIENTOS_MSG = "El número de aparcamientos debe ser un número entero mayor o igual que 0"
+const { NUM_APARCAMIENTOS_MSG } = require("./messages")
 
 const calleSchema = new mongoose.Schema ({
   name: {

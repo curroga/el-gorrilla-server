@@ -791,3 +791,39 @@ describe("street validation with several invalid fields (S7)", () => {
     expect(await Calles.countDocuments()).toBe(0);
   });
 });
+
+describe("invalid types on create (S7)", () => {
+  it("PATCH with a valid name and an invalid numAparcamientos changes nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+    const calle = await Calles.create({ name: "C", numAparcamientos: 3, positionMarker: [1, 2] });
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ name: "NEW", numAparcamientos: -3 });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "El número de aparcamientos debe ser un número entero mayor o igual que 0" });
+    const after = await Calles.collection.findOne({ _id: calle._id });
+    expect([after.name, after.numAparcamientos, after.positionMarker]).toEqual(["C", 3, [1, 2]]);
+  });
+
+  // a value of the wrong type in a field without its own message must not echo
+  // Mongoose's English "Cast to ..." text (which repeats the client's input)
+  it("POST with a wrongly typed positionMarker answers a generic 400 and stores nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ name: "P", numAparcamientos: 1, positionMarker: ["abc"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+
+  it("POST with a wrong type and a missing field reports the field and the generic format error", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+
+    const res = await api().post("/api/calle").set("Authorization", auth).send({ numAparcamientos: 1, positionMarker: ["abc"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errorMessage.split(". ").sort()).toEqual(["El nombre de la calle es obligatorio", "Formato de datos no válido"]);
+    expect(await Calles.countDocuments()).toBe(0);
+  });
+});

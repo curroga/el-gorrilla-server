@@ -199,3 +199,24 @@ describe("username is required and unique (S7)", () => {
     expect(await User.countDocuments()).toBe(0);
   });
 });
+
+// Regression probes from the independent verification of T3.
+describe("signup races (S7)", () => {
+  const signup = (username, email) =>
+    api().post("/api/auth/signup").send({ username, email, password: VALID_PASSWORD });
+
+  it("parallel signups with the same email (any case) store one user, the rest 409", async () => {
+    const res = await Promise.all([0, 1, 2, 3, 4].map((i) => signup(`em${i}`, i % 2 ? "Same@a.com" : "same@a.com")));
+
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    expect(res.find((r) => r.status === 409).body).toEqual({ errorMessage: "El nombre de usuario o el email ya están en uso." });
+    expect(await User.countDocuments({ email: "same@a.com" })).toBe(1);
+  });
+
+  it("parallel signups with usernames equal after trim store one user", async () => {
+    const res = await Promise.all([signup(" pad", "p1@a.com"), signup("pad", "p2@a.com"), signup("pad ", "p3@a.com")]);
+
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await User.countDocuments({ username: "pad" })).toBe(1);
+  });
+});

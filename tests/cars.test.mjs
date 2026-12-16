@@ -254,3 +254,15 @@ describe("car validation (S7)", () => {
     expect(await Cars.findById(car._id)).toMatchObject({ modelo: "Ibiza", matricula: "1234ABC", color: "azul" });
   });
 });
+
+describe("invalid types on create (S7)", () => {
+  it("POST with an object as color answers a generic 400 and stores nothing", async () => {
+    const { auth } = await loginAs();
+
+    const res = await api().post("/api/car").set("Authorization", auth).send({ ...carBody, color: { a: 1 } });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect(await Cars.countDocuments()).toBe(0);
+  });
+});

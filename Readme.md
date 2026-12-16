@@ -121,6 +121,7 @@ Al crear o editar una calle o un coche (`POST`/`PATCH` de `/api/calle` y `/api/c
 | `numAparcamientos` negativo, decimal o no numérico    | `El número de aparcamientos debe ser un número entero mayor o igual que 0` |
 | Coche sin `modelo` (o vacío)                          | `El modelo es obligatorio`                                                 |
 | Coche sin `matricula` (o vacía)                       | `La matrícula es obligatoria`                                              |
+| Otro campo con un tipo equivocado al crear (p. ej. un objeto en `color`) | `Formato de datos no válido`                              |
 
 Si fallan varios campos a la vez, los mensajes van juntos separados por `. `.
 
