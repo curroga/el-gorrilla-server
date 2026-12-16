@@ -143,8 +143,8 @@ describe("DELETE /api/car/:carId", () => {
     const { user, auth } = await loginAs();
     const car = await Cars.create({ ...carBody, owner: user._id });
     const other = new mongoose.Types.ObjectId();
-    const a = await Calles.create({ name: "A", coches: [car._id, other, car._id] });
-    const b = await Calles.create({ name: "B", coches: [car._id] });
+    const a = await Calles.create({ name: "A", numAparcamientos: 10, coches: [car._id, other, car._id] });
+    const b = await Calles.create({ name: "B", numAparcamientos: 10, coches: [car._id] });
 
     await api().delete(`/api/car/${car._id}`).set("Authorization", auth).expect(200);
 
@@ -156,7 +156,7 @@ describe("DELETE /api/car/:carId", () => {
     const { user, auth } = await loginAs();
     const car = await Cars.create({ ...carBody, owner: user._id });
     const unknown = new mongoose.Types.ObjectId();
-    const calle = await Calles.create({ name: "A", coches: [car._id, unknown] });
+    const calle = await Calles.create({ name: "A", numAparcamientos: 10, coches: [car._id, unknown] });
 
     const res = await api().delete(`/api/car/${unknown}`).set("Authorization", auth);
 
@@ -209,5 +209,48 @@ describe("ownership on /api/car/:carId", () => {
 
     expect(del.status).toBe(404);
     expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([car._id.toString()]);
+  });
+});
+
+// S7: invalid car data answers 400 (not 500) and stores nothing.
+describe("car validation (S7)", () => {
+  it.each([
+    ["a missing modelo", { modelo: undefined }, "El modelo es obligatorio"],
+    ["an empty modelo", { modelo: "" }, "El modelo es obligatorio"],
+    ["a missing matricula", { matricula: undefined }, "La matrícula es obligatoria"],
+    ["an empty matricula", { matricula: "" }, "La matrícula es obligatoria"],
+  ])("POST rejects %s with 400 and stores nothing", async (_case, override, errorMessage) => {
+    const { auth } = await loginAs();
+    const res = await api().post("/api/car").set("Authorization", auth).send({ ...carBody, ...override });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage });
+    expect(await Cars.countDocuments()).toBe(0);
+  });
+
+  it.each([
+    ["an empty matricula", { matricula: "" }, "La matrícula es obligatoria"],
+    ["a null modelo", { modelo: null }, "El modelo es obligatorio"],
+  ])("PATCH rejects %s with 400 and leaves the car unchanged", async (_case, body, errorMessage) => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+    const before = await Cars.collection.findOne({ _id: car._id });
+
+    const res = await api().patch(`/api/car/${car._id}`).set("Authorization", auth).send(body);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage });
+    expect(await Cars.collection.findOne({ _id: car._id })).toEqual(before);
+  });
+
+  it("PATCH leaves the omitted fields unchanged", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ ...carBody, owner: user._id });
+
+    const res = await api().patch(`/api/car/${car._id}`).set("Authorization", auth).send({ color: "azul" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe("Coche actualizado");
+    expect(await Cars.findById(car._id)).toMatchObject({ modelo: "Ibiza", matricula: "1234ABC", color: "azul" });
   });
 });

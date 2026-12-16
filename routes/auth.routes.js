@@ -61,6 +61,12 @@ router.post("/signup", async (req, res, next) => {
     res.status(201).json("Usuario registrado correctamente")
 
   } catch (error) {
+    // dos registros simultáneos pueden pasar los dos la comprobación anterior:
+    // el índice único de username/email rechaza el segundo
+    if (error.code === 11000) {
+      res.status(409).json({ errorMessage: "El nombre de usuario o el email ya están en uso." });
+      return;
+    }
     next(error)        
   }
 

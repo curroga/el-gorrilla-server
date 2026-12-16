@@ -30,7 +30,7 @@ async function runScript(args = [], env = process.env) {
 }
 
 async function streetWithPhantom() {
-  const car = await Cars.create({ modelo: "Ibiza" });
+  const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC" });
   const phantom = new mongoose.Types.ObjectId();
   const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10, coches: [car._id, phantom] });
   return { calle, car, phantom };
@@ -79,9 +79,9 @@ describe("clean-phantom-cars script", () => {
   });
 
   it("with --apply removes duplicated phantoms and a second run changes nothing", async () => {
-    const car = await Cars.create({ modelo: "Ibiza" });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC" });
     const phantom = new mongoose.Types.ObjectId();
-    const calle = await Calles.create({ name: "Gran Vía", coches: [phantom, car._id, phantom] });
+    const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10, coches: [phantom, car._id, phantom] });
 
     const first = await runScript(["--apply"]);
     const second = await runScript(["--apply"]);
@@ -96,7 +96,7 @@ describe("clean-phantom-cars script", () => {
 
   // Values the app never stores, but a hand-edited database might.
   it("removes phantoms stored as strings or invalid values and keeps a real car stored as a string", async () => {
-    const car = await Cars.create({ modelo: "Ibiza" });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC" });
     const phantom = new mongoose.Types.ObjectId().toString();
     const { insertedId } = await Calles.collection.insertOne({
       name: "Gran Vía",
@@ -117,7 +117,7 @@ describe("clean-phantom-cars script", () => {
   });
 
   it("keeps a real car stored as an uppercase hex string", async () => {
-    const car = await Cars.create({ modelo: "Ibiza" });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC" });
     const upper = car._id.toString().toUpperCase();
     const { insertedId } = await Calles.collection.insertOne({ name: "Gran Vía", coches: [upper] });
 
@@ -139,7 +139,7 @@ describe("clean-phantom-cars script", () => {
   }, 30000);
 
   it("says there is nothing to clean when every parked car exists", async () => {
-    const car = await Cars.create({ modelo: "Ibiza" });
+    const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC" });
     const calle = await Calles.create({ name: "Gran Vía", numAparcamientos: 10, coches: [car._id] });
     await Calles.collection.insertOne({ name: "Legacy", numAparcamientos: 3 });
 
