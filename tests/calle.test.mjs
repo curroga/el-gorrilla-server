@@ -655,6 +655,63 @@ describe("park/move/delete races (S10)", () => {
     }
     expect((await Calles.findById(calle._id)).coches).toHaveLength(4);
   }, 30000);
+
+  // Regression probes from the independent verification of T6.
+  it("a server-rejected pull while moving rolls the whole move back", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+    const db = mongoose.connection.db;
+    // the database itself rejects any write to street A, so the pull fails
+    await db.command({ collMod: "calles", validator: { $expr: { $ne: ["$name", "A"] } }, validationLevel: "strict", validationAction: "error" });
+    let res;
+    try {
+      res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+    } finally {
+      await db.command({ collMod: "calles", validator: {}, validationLevel: "off" });
+    }
+
+    expect(res.status).toBe(500);
+    expect((await Calles.collection.findOne({ _id: calleA._id })).coches.map(String)).toEqual([car._id.toString()]);
+    expect((await Calles.collection.findOne({ _id: calleB._id })).coches).toEqual([]);
+    expect((await Cars.collection.findOne({ _id: car._id })).parkVersion).toBeUndefined();
+  });
+
+  it("deleting a car while it is being moved never leaves its id on a street", async () => {
+    const { user, auth } = await loginAs();
+    const calleA = await createCalle({ name: "A" });
+    const calleB = await createCalle({ name: "B" });
+    for (let i = 0; i < ITERATIONS; i++) {
+      const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+      await Calles.updateOne({ _id: calleA._id }, { $set: { coches: [car._id] } });
+      const [move, del] = await Promise.all([
+        api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth),
+        api().delete(`/api/car/${car._id}`).set("Authorization", auth),
+      ]);
+      expect(del.status).toBe(200);
+      expect([200, 404]).toContain(move.status);
+      expect(await streetsWith(car._id)).toEqual([]);
+    }
+  }, 30000);
+
+  it("a move and a new park racing for the last space never exceed capacity", async () => {
+    const { user, auth } = await loginAs();
+    const moving = await Cars.create({ modelo: "M", owner: user._id });
+    const fresh = await Cars.create({ modelo: "F", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [moving._id] });
+    const calleB = await createCalle({ name: "B", numAparcamientos: 1 });
+
+    const res = await Promise.all(
+      [moving, fresh].map((c) => api().post(`/api/calle/${calleB._id}/coches/${c._id}`).set("Authorization", auth))
+    );
+
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    const onB = (await Calles.findById(calleB._id)).coches.map(String);
+    expect(onB).toHaveLength(1);
+    const onA = (await Calles.findById(calleA._id)).coches.map(String);
+    expect(onA).toEqual(onB[0] === moving._id.toString() ? [] : [moving._id.toString()]);
+  });
 });
 
 async function forgedAdminToken() {
