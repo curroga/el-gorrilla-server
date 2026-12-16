@@ -185,6 +185,13 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
   const { calleId, cocheId  } = req.params
   
   try {    
+    // solo se puede aparcar un coche propio que exista
+    const coche = await Cars.exists({ _id: cocheId, owner: req.payload._id })
+    if (!coche) {
+      res.status(404).json("Coche no encontrado")
+      return;
+    }
+
     // solo se aparca si el coche ya está en la calle o queda alguna plaza libre;
     // la condición va en la misma operación para que dos peticiones a la vez
     // no puedan ocupar la última plaza dos veces
@@ -229,10 +236,24 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
       },
       { $addToSet: { coches: cocheId } }
     )
-    if (!calle && await Calles.exists({ _id: calleId })) {
-      res.status(409).json({ errorMessage: "No hay plazas libres" })
+    if (!calle) {
+      if (await Calles.exists({ _id: calleId })) {
+        res.status(409).json({ errorMessage: "No hay plazas libres" })
+      } else {
+        res.status(404).json("Calle no encontrada")
+      }
       return;
     }
+
+    // si el coche estaba aparcado en otra calle, se mueve: solo se quita de las
+    // demás cuando ya ocupa su plaza en esta, así un 409 lo deja donde estaba.
+    // Sin transacciones quedan dos carreras: entre las dos operaciones el coche
+    // cuenta en ambas calles un instante, y dos movimientos simultáneos del mismo
+    // coche a calles distintas pueden quitarse mutuamente y dejarlo en ninguna.
+    await Calles.updateMany(
+      { _id: { $ne: calleId }, coches: cocheId },
+      { $pull: { coches: cocheId } }
+    )
     res.status(200).json({ message: "Coche añadido a la calle" })
   } catch (error) {
     next(error)
@@ -242,12 +263,24 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
 // DELETE "/api/calle/:calleId/coches/:cocheId" => ruta para quitar un coche de la calle
 router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next) => {
   const { calleId, cocheId  } = req.params
-  
 
   try {    
+    // solo el dueño del coche o un admin pueden quitarlo; el admin también
+    // puede quitar el id de un coche que ya no existe
+    if (req.payload.role !== "admin") {
+      const coche = await Cars.exists({ _id: cocheId, owner: req.payload._id })
+      if (!coche) {
+        res.status(404).json("Coche no encontrado")
+        return;
+      }
+    }
 
-    const response = await Calles.findByIdAndUpdate(calleId, {$pull: {coches: cocheId }})
-    
+    const calle = await Calles.findByIdAndUpdate(calleId, { $pull: { coches: cocheId } })
+    if (!calle) {
+      res.status(404).json("Calle no encontrada")
+      return;
+    }
+
     res.status(200).json({ message: "Coche quitado de la calle" })
     
   } catch (error) {

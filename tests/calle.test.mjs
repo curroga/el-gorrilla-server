@@ -343,3 +343,130 @@ describe("parking cars on a street", () => {
     expect((await Calles.findById(calle._id)).coches).toHaveLength(1);
   });
 });
+
+describe("parking ownership and moving (S3, S4)", () => {
+  const cochesOf = async (calle) => (await Calles.findById(calle._id)).coches.map(String);
+
+  it("rejects parking someone else's car with 404 and changes no street", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "other" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+    expect(await cochesOf(calleB)).toEqual([]);
+  });
+
+  it("rejects parking an unknown car id with 404 and changes nothing", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/${unknownId()}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("rejects parking on an unknown street with 404 and leaves the car where it was", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+
+    const res = await api().post(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+  });
+
+  it("moves a car parked on A to B: it ends on B only and A frees its space", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche añadido a la calle" });
+    expect(await cochesOf(calleA)).toEqual([]);
+    expect(await cochesOf(calleB)).toEqual([car._id.toString()]);
+    const detailsA = await api().get(`/api/calle/${calleA._id}`).set("Authorization", auth);
+    expect(detailsA.body).toMatchObject({ numOcupados: 0, numLibres: 10 });
+  });
+
+  it("rejects moving onto a full street with 409 and keeps the car on A only", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const other = await Cars.create({ modelo: "León", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B", numAparcamientos: 1, coches: [other._id] });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ errorMessage: "No hay plazas libres" });
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+    expect(await cochesOf(calleB)).toEqual([other._id.toString()]);
+  });
+});
+
+describe("unparking ownership (S5, S6)", () => {
+  const cochesOf = async (calle) => (await Calles.findById(calle._id)).coches.map(String);
+
+  it("rejects a user who does not own the car with 404 and leaves the street unchanged", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "other" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calle = await createCalle({ coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calle)).toEqual([car._id.toString()]);
+  });
+
+  it("lets an admin unpark another user's car", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "admin", role: "admin" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calle = await createCalle({ coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche quitado de la calle" });
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("lets an admin remove a phantom car id whose car no longer exists", async () => {
+    const { auth } = await loginAs({ role: "admin" });
+    const phantom = unknownId();
+    const calle = await createCalle({ coches: [phantom] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${phantom}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche quitado de la calle" });
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("answers 404 when unparking from an unknown street and changes no street", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+  });
+});

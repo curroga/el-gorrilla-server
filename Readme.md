@@ -52,8 +52,8 @@ A continuación se detallan los endpoints disponibles.
 | `GET`    | `/favoritos`                | Obtiene las calles favoritas del usuario.  | **Sí**                 | No         |
 | `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos.               | **Sí**                 | No         |
 | `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos.            | **Sí**                 | No         |
-| `POST`   | `/:calleId/coches/:cocheId` | Añade un coche a una calle (aparcar).      | **Sí**                 | No         |
-| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar).     | **Sí**                 | No         |
+| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. | **Sí**                 | No         |
+| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin.     | **Sí**                 | No         |
 
 ### Coches (`/api/car`)
 
