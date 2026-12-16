@@ -14,7 +14,7 @@ This is a Node.js/Express.js REST API for "El Gorrilla", a parking spot finder a
 
 ### Core Structure
 
-- **Entry Point**: `server.js` imports and starts the Express app from `app.js`
+- **Entry Point**: `server.js` waits for `db/index.js` (connected and indexes built, so the unique username/email index is active) and then starts the Express app from `app.js`; it exits with code 1 if the database cannot be prepared
 - **App Configuration**: `app.js` sets up the Express app, middleware, routes, and error handling
 - **Database**: MongoDB connection configured in `db/index.js` 
 - **Middleware**: Global middleware in `config/index.js`, authentication middleware in `middlewares/auth.middlewares.js`

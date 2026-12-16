@@ -3,6 +3,13 @@ import { api, connected, loginAs, User, VALID_PASSWORD } from "./helpers.mjs";
 
 beforeAll(connected);
 
+// In a signup race every response body is checked: the winner's and each conflict's.
+const expectRaceBodies = (responses) => {
+  for (const r of responses) {
+    expect(r.body).toEqual(r.status === 201 ? "Usuario registrado correctamente" : { errorMessage: "El nombre de usuario o el email ya están en uso." });
+  }
+};
+
 const signup = (body) => api().post("/api/auth/signup").send(body);
 const validUser = {
   username: "maria",
@@ -182,8 +189,7 @@ describe("username is required and unique (S7)", () => {
     ]);
 
     expect([a.status, b.status].sort()).toEqual([201, 409]);
-    const conflict = a.status === 409 ? a : b;
-    expect(conflict.body).toEqual({ errorMessage: "El nombre de usuario o el email ya están en uso." });
+    expectRaceBodies([a, b]);
     expect(await User.countDocuments({ username: "maria" })).toBe(1);
     expect(await User.countDocuments()).toBe(1);
   });
@@ -209,7 +215,7 @@ describe("signup races (S7)", () => {
     const res = await Promise.all([0, 1, 2, 3, 4].map((i) => signup(`em${i}`, i % 2 ? "Same@a.com" : "same@a.com")));
 
     expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
-    expect(res.find((r) => r.status === 409).body).toEqual({ errorMessage: "El nombre de usuario o el email ya están en uso." });
+    expectRaceBodies(res);
     expect(await User.countDocuments({ email: "same@a.com" })).toBe(1);
   });
 
@@ -217,6 +223,7 @@ describe("signup races (S7)", () => {
     const res = await Promise.all([signup(" pad", "p1@a.com"), signup("pad", "p2@a.com"), signup("pad ", "p3@a.com")]);
 
     expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expectRaceBodies(res);
     expect(await User.countDocuments({ username: "pad" })).toBe(1);
   });
 });

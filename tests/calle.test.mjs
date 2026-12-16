@@ -826,4 +826,25 @@ describe("invalid street data (S7)", () => {
     expect(res.body.errorMessage.split(". ").sort()).toEqual(["El nombre de la calle es obligatorio", "Formato de datos no válido"]);
     expect(await Calles.countDocuments()).toBe(0);
   });
+
+  it("PATCH with a wrongly typed positionMarker answers a generic 400 and changes nothing", async () => {
+    const { auth } = await loginAs({ username: "adm", role: "admin" });
+    const calle = await Calles.create({ name: "C", numAparcamientos: 3, positionMarker: [1, 2] });
+
+    const res = await api().patch(`/api/calle/${calle._id}`).set("Authorization", auth).send({ positionMarker: ["x"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect((await Calles.collection.findOne({ _id: calle._id })).positionMarker).toEqual([1, 2]);
+  });
+
+  it.each(["post", "delete"])("%s favoritos with a malformed street id answers a generic 400 and changes nothing", async (method) => {
+    const { user, auth } = await loginAs();
+
+    const res = await api()[method]("/api/calle/favoritos/not-an-id").set("Authorization", auth);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "Formato de datos no válido" });
+    expect((await User.collection.findOne({ _id: user._id })).favoritos).toEqual([]);
+  });
 });

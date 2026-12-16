@@ -5,12 +5,22 @@ const mongoose = require("mongoose");
 // ℹ️ Sets the MongoDB URI for our app to have access to it (MONGODB_URI or the local Docker setup)
 const MONGO_URI = require("./uri");
 
-mongoose
-  .connect(MONGO_URI)
-  .then((x) => {
-    const dbName = x.connections[0].name;
-    console.log(`Connected to Mongo! Database name: "${dbName}"`);
-  })
-  .catch((err) => {
-    console.error("Error connecting to mongo: ", err);
-  });
+const User = require("../models/User.model");
+const Calles = require("../models/Calles.model");
+const Cars = require("../models/Cars.models");
+
+// Promesa que se cumple cuando la base de datos está lista: conectada y con los
+// índices creados. El índice único de username/email es el que impide guardar dos
+// usuarios iguales si llegan dos registros a la vez, así que server.js no empieza
+// a escuchar hasta que esto termina (y se detiene si falla).
+const ready = mongoose.connect(MONGO_URI).then(async (x) => {
+  const dbName = x.connections[0].name;
+  console.log(`Connected to Mongo! Database name: "${dbName}"`);
+  await Promise.all([User.init(), Calles.init(), Cars.init()]);
+});
+
+ready.catch((err) => {
+  console.error("Error connecting to mongo: ", err);
+});
+
+module.exports = ready;

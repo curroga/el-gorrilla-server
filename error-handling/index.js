@@ -34,11 +34,11 @@ module.exports = (app) => {
       return;
     }
 
-    // al editar, un valor que no se puede convertir llega como CastError suelto:
-    // 400 solo si el campo tiene mensaje propio (lista explícita en models/messages.js);
-    // los demás siguen como antes
-    if (err.name === "CastError" && err.path !== "_id" && CUSTOM_CAST_MESSAGES.has(err.message) && !res.headersSent) {
-      res.status(400).json({ errorMessage: err.message })
+    // al editar, un valor que no se puede convertir llega como CastError suelto
+    // (campo de la petición o id mal formado en un campo como favoritos): 400 con el
+    // mensaje propio del campo si lo tiene, si no uno genérico
+    if (err.name === "CastError" && err.path !== "_id" && !res.headersSent) {
+      res.status(400).json({ errorMessage: castMessage(err) })
       return;
     }
 
