@@ -1,4 +1,3 @@
-version: '3.8'
 # MongoDB local de desarrollo como réplica de un solo nodo (rs0): la API usa
 # transacciones y MongoDB solo las permite en una réplica. Sin usuario ni
 # contraseña (una réplica con auth necesita keyFile); el puerto solo es para tu máquina.
