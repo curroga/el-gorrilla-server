@@ -539,6 +539,8 @@ describe("park/unpark guards: malformed ids, admin and forged tokens", () => {
       const badCar = await api().delete(`/api/calle/${calle._id}/coches/bad`).set("Authorization", who);
       const badStreet = await api().delete(`/api/calle/bad/coches/${car._id}`).set("Authorization", who);
       expect([badCar.status, badStreet.status]).toEqual([404, 404]);
+      expect(badCar.body).toBe("Coche no encontrado");
+      expect(badStreet.body).toEqual({ errorMessage: "Recurso no encontrado" });
     }
     expect(await snapshot()).toBe(before);
   });
