@@ -1,4 +1,5 @@
 const router = require("express").Router();
+const mongoose = require("mongoose");
 const Calles = require("../models/Calles.model");
 const User = require("../models/User.model");
 const Cars = require("../models/Cars.models")
@@ -184,56 +185,85 @@ router.delete("/favoritos/:calleId", isAuthenticated, async (req, res, next) => 
 router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next) => {
   const { calleId, cocheId  } = req.params
   
-  try {    
-    // solo se aparca si el coche ya está en la calle o queda alguna plaza libre;
-    // la condición va en la misma operación para que dos peticiones a la vez
-    // no puedan ocupar la última plaza dos veces
-    const calle = await Calles.findOneAndUpdate(
-      {
-        _id: calleId,
-        $or: [
-          { coches: cocheId },
-          {
-            $expr: {
-              $lt: [
-                {
-                  $add: [
-                    { $size: { $ifNull: ["$coches", []] } },
-                    // ajuste del admin; en calles antiguas, el numOcupados guardado.
-                    // Solo cuenta un entero >= 0 (misma regla que el modelo).
-                    {
-                      $let: {
-                        vars: { ajuste: { $ifNull: ["$ocupadosExternos", { $ifNull: ["$numOcupados", 0] }] } },
-                        in: {
-                          $cond: [
-                            {
-                              $and: [
-                                { $isNumber: "$$ajuste" },
-                                { $gte: ["$$ajuste", 0] },
-                                { $eq: ["$$ajuste", { $trunc: "$$ajuste" }] }
-                              ]
-                            },
-                            "$$ajuste",
-                            0
-                          ]
+  try {
+    // Todo el aparcamiento (o movimiento) va en una transacción: o se aplica
+    // entero o no se aplica nada. withTransaction la reintenta si choca con otra.
+    // transaction() devuelve lo que devuelve la función (driver de MongoDB 6 o superior).
+    const result = await mongoose.connection.transaction(async (session) => {
+      // solo se puede aparcar un coche propio que exista. Además se escribe el
+      // coche (parkVersion) para que dos aparcamientos del mismo coche, o un
+      // aparcamiento y el borrado del coche, choquen y se ejecuten uno tras otro
+      const coche = await Cars.findOneAndUpdate(
+        { _id: cocheId, owner: req.payload._id },
+        { $inc: { parkVersion: 1 } },
+        { session, timestamps: false }
+      )
+      if (!coche) {
+        return { status: 404, body: "Coche no encontrado" }
+      }
+
+      // solo se aparca si el coche ya está en la calle o queda alguna plaza libre;
+      // la condición va en la misma operación para que dos peticiones a la vez
+      // no puedan ocupar la última plaza dos veces
+      const calle = await Calles.findOneAndUpdate(
+        {
+          _id: calleId,
+          $or: [
+            { coches: cocheId },
+            {
+              $expr: {
+                $lt: [
+                  {
+                    $add: [
+                      { $size: { $ifNull: ["$coches", []] } },
+                      // ajuste del admin; en calles antiguas, el numOcupados guardado.
+                      // Solo cuenta un entero >= 0 (misma regla que el modelo).
+                      {
+                        $let: {
+                          vars: { ajuste: { $ifNull: ["$ocupadosExternos", { $ifNull: ["$numOcupados", 0] }] } },
+                          in: {
+                            $cond: [
+                              {
+                                $and: [
+                                  { $isNumber: "$$ajuste" },
+                                  { $gte: ["$$ajuste", 0] },
+                                  { $eq: ["$$ajuste", { $trunc: "$$ajuste" }] }
+                                ]
+                              },
+                              "$$ajuste",
+                              0
+                            ]
+                          }
                         }
                       }
-                    }
-                  ]
-                },
-                { $ifNull: ["$numAparcamientos", 0] }
-              ]
+                    ]
+                  },
+                  { $ifNull: ["$numAparcamientos", 0] }
+                ]
+              }
             }
-          }
-        ]
-      },
-      { $addToSet: { coches: cocheId } }
-    )
-    if (!calle && await Calles.exists({ _id: calleId })) {
-      res.status(409).json({ errorMessage: "No hay plazas libres" })
-      return;
-    }
-    res.status(200).json({ message: "Coche añadido a la calle" })
+          ]
+        },
+        { $addToSet: { coches: cocheId } },
+        { session }
+      )
+      if (!calle) {
+        if (await Calles.exists({ _id: calleId }).session(session)) {
+          return { status: 409, body: { errorMessage: "No hay plazas libres" } }
+        }
+        return { status: 404, body: "Calle no encontrada" }
+      }
+
+      // si el coche estaba aparcado en otra calle, se mueve: se quita de las demás
+      await Calles.updateMany(
+        { _id: { $ne: calleId }, coches: cocheId },
+        { $pull: { coches: cocheId } },
+        { session }
+      )
+      return { status: 200, body: { message: "Coche añadido a la calle" } }
+    })
+
+    res.status(result.status).json(result.body)
   } catch (error) {
     next(error)
   }
@@ -242,12 +272,29 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
 // DELETE "/api/calle/:calleId/coches/:cocheId" => ruta para quitar un coche de la calle
 router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next) => {
   const { calleId, cocheId  } = req.params
-  
 
   try {    
+    // solo el dueño del coche o un admin pueden quitarlo; el admin también
+    // puede quitar el id de un coche que ya no existe
+    // un id con formato inválido no puede ser de ningún coche (ni siquiera para el admin)
+    if (!mongoose.isValidObjectId(cocheId)) {
+      res.status(404).json("Coche no encontrado")
+      return;
+    }
+    if (req.payload.role !== "admin") {
+      const coche = await Cars.exists({ _id: cocheId, owner: req.payload._id })
+      if (!coche) {
+        res.status(404).json("Coche no encontrado")
+        return;
+      }
+    }
 
-    const response = await Calles.findByIdAndUpdate(calleId, {$pull: {coches: cocheId }})
-    
+    const calle = await Calles.findByIdAndUpdate(calleId, { $pull: { coches: cocheId } })
+    if (!calle) {
+      res.status(404).json("Calle no encontrada")
+      return;
+    }
+
     res.status(200).json({ message: "Coche quitado de la calle" })
     
   } catch (error) {

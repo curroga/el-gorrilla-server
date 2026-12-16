@@ -17,13 +17,23 @@
     npm install
     ```
 
-2.  **Ejecutar en Modo Desarrollo:**
+2.  **Base de datos (réplica de MongoDB):**
+    La API usa transacciones de MongoDB (aparcar/mover un coche y borrar un coche se aplican enteros o no se aplican), y MongoDB solo las permite en una réplica (*replica set*). MongoDB Atlas ya lo es: basta con usar su URI como `MONGODB_URI`.
+    Para desarrollo local, `docker-compose.yml` levanta una réplica de un solo nodo (`rs0`), sin usuario ni contraseña y solo accesible desde tu máquina:
+    ```bash
+    docker compose up -d
+    docker compose ps   # espera a que mongodb aparezca como "healthy"
+    ```
+    La primera vez, el healthcheck inicia la réplica (`rs.initiate()`). Sin `MONGODB_URI`, la API usa `mongodb://127.0.0.1:27017/el-gorrilla-server?directConnection=true`.
+    Si ya tenías el volumen `mongo-data` del setup anterior (con usuario `root`), los datos se conservan; la réplica arranca sin autenticación.
+
+3.  **Ejecutar en Modo Desarrollo:**
     ```bash
     npm run dev
     ```
     Esto iniciará el servidor con `nodemon`, que reinicia automáticamente el servidor al cambiar los archivos.
 
-3.  **Ejecutar en Modo Producción:**
+4.  **Ejecutar en Modo Producción:**
     ```bash
     npm start
     ```
@@ -52,8 +62,8 @@ A continuación se detallan los endpoints disponibles.
 | `GET`    | `/favoritos`                | Obtiene las calles favoritas del usuario.  | **Sí**                 | No         |
 | `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos.               | **Sí**                 | No         |
 | `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos.            | **Sí**                 | No         |
-| `POST`   | `/:calleId/coches/:cocheId` | Añade un coche a una calle (aparcar).      | **Sí**                 | No         |
-| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar).     | **Sí**                 | No         |
+| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. | **Sí**                 | No         |
+| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin.     | **Sí**                 | No         |
 
 ### Coches (`/api/car`)
 
@@ -109,7 +119,7 @@ Se puede ejecutar varias veces: si no queda nada que limpiar, no cambia nada.
 
 ## Tests
 
-Tests de integración de la API con **Vitest** y **Supertest**. Cada archivo de tests levanta un MongoDB temporal en memoria (`mongodb-memory-server`), así que no hace falta Docker ni se tocan los datos reales. La primera ejecución descarga el binario de MongoDB.
+Tests de integración de la API con **Vitest** y **Supertest**. Cada archivo de tests levanta un MongoDB temporal en memoria (`mongodb-memory-server`) como réplica de un nodo, para que funcionen las transacciones, así que no hace falta Docker ni se tocan los datos reales. La primera ejecución descarga el binario de MongoDB.
 
 -   `npm test`: Vitest en modo watch.
 -   `npm run test:run`: ejecuta la suite una vez.

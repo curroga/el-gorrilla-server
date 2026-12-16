@@ -1,4 +1,5 @@
 const router = require("express").Router();
+const mongoose = require("mongoose");
 const Cars = require("../models/Cars.models")
 const Calles = require("../models/Calles.model")
 
@@ -68,18 +69,25 @@ router.get("/:carId", isAuthenticated, async (req, res, next) => {
 router.delete("/:carId", isAuthenticated, async (req, res, next) => {
   const { carId } = req.params
   try {
-    //1. solo el dueño puede borrar el coche
-    const car = await Cars.findById(carId)
-    if (!car || car.owner.toString() !== req.payload._id) {
+    // en una transacción: el coche se borra y se saca de las calles a la vez.
+    // Como aparcar también escribe el coche, un aparcamiento simultáneo choca con
+    // este borrado y se reintenta: o aparca antes (y aquí se saca) o ve que el
+    // coche ya no existe (404). Nunca queda en una calle un coche que no existe
+    const deleted = await mongoose.connection.transaction(async (session) => {
+      //1. solo el dueño puede borrar el coche
+      const car = await Cars.findOneAndDelete({ _id: carId, owner: req.payload._id }, { session })
+      if (!car) {
+        return false
+      }
+      //2. sacar el coche de las calles donde esté aparcado para que su plaza quede libre
+      await Calles.updateMany({ coches: carId }, { $pull: { coches: carId } }, { session })
+      return true
+    })
+    if (!deleted) {
       res.status(404).json("Coche no encontrado")
       return;
     }
-    //2. sacar el coche de las calles donde esté aparcado para que su plaza quede libre;
-    // se hace antes de borrarlo para que nunca quede en una calle un coche que ya no existe
-    await Calles.updateMany({ coches: carId }, { $pull: { coches: carId } })
-    //3. borrar el documento por su Id
-    await Cars.findByIdAndDelete(carId)
-    //4. enviar respuesta al FE
+    //3. enviar respuesta al FE
     res.status(200).json("Coche borrado")
   } catch (error) {
     next(error)

@@ -43,7 +43,9 @@ All API routes are prefixed with `/api` and organized in `routes/`:
 
 - Uses Node.js `--env-file=env/.env` for environment variables
 - Key variables: `TOKEN_SECRET`, `MONGODB_URI`, `ORIGIN` (CORS), `PORT`
-- Default MongoDB connection string includes Docker setup with root/password auth
+- MongoDB must be a replica set: parking/moving a car (POST /api/calle/:calleId/coches/:cocheId) and deleting a car (DELETE /api/car/:carId) run in transactions. MongoDB Atlas already is one.
+- Default fallback URI (`db/uri.js`) is the local Docker single-node replica set without auth: `mongodb://127.0.0.1:27017/el-gorrilla-server?directConnection=true`. Start it with `docker compose up -d` and wait until `docker compose ps` shows it healthy (the healthcheck runs `rs.initiate()` the first time).
+- Tests (`npx vitest run`) use `MongoMemoryReplSet` (single node) from `mongodb-memory-server`, so no Docker is needed.
 
 ### Key Features
 

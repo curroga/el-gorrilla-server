@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { api, Calles, Cars, connected, loginAs, mongoose, User } from "./helpers.mjs";
 
 beforeAll(connected);
@@ -343,3 +343,379 @@ describe("parking cars on a street", () => {
     expect((await Calles.findById(calle._id)).coches).toHaveLength(1);
   });
 });
+
+describe("parking ownership and moving (S3, S4)", () => {
+  const cochesOf = async (calle) => (await Calles.findById(calle._id)).coches.map(String);
+
+  it("rejects parking someone else's car with 404 and changes no street", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "other" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+    expect(await cochesOf(calleB)).toEqual([]);
+  });
+
+  it("rejects parking an unknown car id with 404 and changes nothing", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/${unknownId()}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("rejects parking on an unknown street with 404 and leaves the car where it was", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+
+    const res = await api().post(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+  });
+
+  it("moves a car parked on A to B: it ends on B only and A frees its space", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche añadido a la calle" });
+    expect(await cochesOf(calleA)).toEqual([]);
+    expect(await cochesOf(calleB)).toEqual([car._id.toString()]);
+    const detailsA = await api().get(`/api/calle/${calleA._id}`).set("Authorization", auth);
+    expect(detailsA.status).toBe(200);
+    expect(detailsA.body).toMatchObject({ numOcupados: 0, numLibres: 10 });
+  });
+
+  it("rejects moving onto a full street with 409 and keeps the car on A only", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const other = await Cars.create({ modelo: "León", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B", numAparcamientos: 1, coches: [other._id] });
+
+    const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ errorMessage: "No hay plazas libres" });
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+    expect(await cochesOf(calleB)).toEqual([other._id.toString()]);
+  });
+});
+
+describe("unparking ownership (S5, S6)", () => {
+  const cochesOf = async (calle) => (await Calles.findById(calle._id)).coches.map(String);
+
+  it("rejects a user who does not own the car with 404 and leaves the street unchanged", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "other" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calle = await createCalle({ coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect(await cochesOf(calle)).toEqual([car._id.toString()]);
+  });
+
+  it("lets an admin unpark another user's car", async () => {
+    const { user: owner } = await loginAs({ username: "owner" });
+    const { auth } = await loginAs({ username: "admin", role: "admin" });
+    const car = await Cars.create({ modelo: "Ibiza", owner: owner._id });
+    const calle = await createCalle({ coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche quitado de la calle" });
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("lets an admin remove a phantom car id whose car no longer exists", async () => {
+    const { auth } = await loginAs({ role: "admin" });
+    const phantom = unknownId();
+    const calle = await createCalle({ coches: [phantom] });
+
+    const res = await api().delete(`/api/calle/${calle._id}/coches/${phantom}`).set("Authorization", auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche quitado de la calle" });
+    expect(await cochesOf(calle)).toEqual([]);
+  });
+
+  it("answers 404 when unparking from an unknown street and changes no street", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+
+    const res = await api().delete(`/api/calle/${unknownId()}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+  });
+});
+
+// Regression probes from the independent verification of T2.
+describe("park/unpark guards: malformed ids, admin and forged tokens", () => {
+  const snapshot = async () => JSON.stringify(await Calles.find().sort({ _id: 1 }).lean());
+  const ownCar = (owner, matricula = "1234ABC") => Cars.create({ modelo: "Ibiza", matricula, owner });
+
+  it("answers 404 for a malformed car id on park and changes nothing", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+    const before = await snapshot();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/not-an-id`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ errorMessage: "Recurso no encontrado" });
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("does not let an admin park another user's car", async () => {
+    const { user } = await loginAs();
+    const { auth } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect((await Calles.findById(calle._id)).coches).toHaveLength(0);
+  });
+
+  it("ignores a role sent in the query or body and rejects a token signed with another secret", async () => {
+    const { user } = await loginAs({ username: "ana" });
+    const { auth: intruder } = await loginAs({ username: "luis" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+    const before = await snapshot();
+    const path = `/api/calle/${calle._id}/coches/${car._id}`;
+
+    const viaBody = await api().delete(`${path}?role=admin`).set("Authorization", intruder).send({ role: "admin" });
+    const forged = await api().delete(path).set("Authorization", `Bearer ${await forgedAdminToken()}`);
+
+    expect(viaBody.status).toBe(404);
+    expect(viaBody.body).toBe("Coche no encontrado");
+    expect(forged.status).toBe(401);
+    expect(forged.body).toEqual({ errorMessage: "Token no valido o no hay token" });
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("answers 404 when an admin unparks from an unknown street", async () => {
+    const { auth } = await loginAs({ username: "admin1", role: "admin" });
+
+    const res = await api().delete(`/api/calle/${unknownId()}/coches/${unknownId()}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+  });
+
+  it("answers 404 for malformed ids on unpark, for users and admins, and changes nothing", async () => {
+    const { user, auth } = await loginAs();
+    const { auth: admin } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+    const before = await snapshot();
+
+    for (const who of [auth, admin]) {
+      const badCar = await api().delete(`/api/calle/${calle._id}/coches/bad`).set("Authorization", who);
+      const badStreet = await api().delete(`/api/calle/bad/coches/${car._id}`).set("Authorization", who);
+      expect([badCar.status, badStreet.status]).toEqual([404, 404]);
+      expect(badCar.body).toBe("Coche no encontrado");
+      expect(badStreet.body).toEqual({ errorMessage: "Recurso no encontrado" });
+    }
+    expect(await snapshot()).toBe(before);
+  });
+});
+
+// Races between parks, moves and car deletes (S10). Each case repeats the race
+// several times so the interleaving that used to break it is likely to happen.
+describe("park/move/delete races (S10)", () => {
+  const ITERATIONS = 20;
+  const streetsWith = async (carId) => (await Calles.find({ coches: carId })).map((c) => c.name);
+
+  // even iterations start with the car on A (a move), odd ones with it unparked
+  it("two simultaneous parks or moves of the same car leave it on exactly one street", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A" });
+    const calleB = await createCalle({ name: "B" });
+    const calleC = await createCalle({ name: "C" });
+
+    for (let i = 0; i < ITERATIONS; i++) {
+      await Calles.updateMany({}, { $set: { coches: [] } });
+      if (i % 2 === 0) await Calles.updateOne({ _id: calleA._id }, { $set: { coches: [car._id] } });
+
+      const [toB, toC] = await Promise.all([
+        api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth),
+        api().post(`/api/calle/${calleC._id}/coches/${car._id}`).set("Authorization", auth),
+      ]);
+
+      expect([toB.status, toC.status]).toEqual([200, 200]);
+      expect([toB.body, toC.body]).toEqual([{ message: "Coche añadido a la calle" }, { message: "Coche añadido a la calle" }]);
+      const where = await streetsWith(car._id);
+      expect(where).toHaveLength(1);
+      expect(["B", "C"]).toContain(where[0]);
+    }
+  }, 30000);
+
+  it("a failed write while moving rolls the whole move back", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+    const spy = vi.spyOn(Calles, "updateMany").mockRejectedValueOnce(new Error("simulated write failure"));
+
+    try {
+      const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ message: "Internal server error. Check the server console" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await Calles.findById(calleA._id)).coches.map(String)).toEqual([car._id.toString()]);
+    expect((await Calles.findById(calleB._id)).coches).toEqual([]);
+  });
+
+  it("deleting a car while it is being parked never leaves its id on a street", async () => {
+    const { user, auth } = await loginAs();
+    const calle = await createCalle();
+
+    for (let i = 0; i < ITERATIONS; i++) {
+      const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+
+      // start the park a little later each time (0-3 ms) to walk it across the delete's steps
+      const del = api().delete(`/api/car/${car._id}`).set("Authorization", auth).then((r) => r);
+      await new Promise((resolve) => setTimeout(resolve, i % 4));
+      const [park, delRes] = await Promise.all([
+        api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth),
+        del,
+      ]);
+
+      expect(delRes.status).toBe(200);
+      expect(delRes.body).toBe("Coche borrado");
+      expect([200, 404]).toContain(park.status);
+      if (park.status === 404) expect(park.body).toBe("Coche no encontrado");
+      expect(await Cars.exists({ _id: car._id })).toBeNull();
+      expect(await streetsWith(car._id)).toEqual([]);
+    }
+  }, 30000);
+
+  it("the internal lock written by parking is not sent to clients and does not touch updatedAt", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calle = await createCalle();
+    const before = await api().get(`/api/car/${car._id}`).set("Authorization", auth);
+
+    await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth).expect(200);
+
+    const after = await api().get(`/api/car/${car._id}`).set("Authorization", auth);
+    expect(after.status).toBe(200);
+    expect(after.body).toEqual(before.body);
+    const list = await api().get("/api/car").set("Authorization", auth);
+    expect(list.body).toEqual([before.body]);
+    const street = await api().get(`/api/calle/${calle._id}`).set("Authorization", auth);
+    expect(street.body.coches).toEqual([before.body]);
+  });
+
+  it("four parallel parks on the last free space: exactly one wins, the rest get 409", async () => {
+    const { user, auth } = await loginAs();
+    const parked = await Promise.all([1, 2, 3].map((n) => Cars.create({ modelo: `P${n}`, owner: user._id })));
+    const calle = await createCalle({ numAparcamientos: 4, coches: parked.map((c) => c._id) });
+    const cars = await Promise.all([1, 2, 3, 4].map((n) => Cars.create({ modelo: `N${n}`, owner: user._id })));
+
+    const responses = await Promise.all(
+      cars.map((car) => api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth))
+    );
+
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409, 409, 409]);
+    for (const r of responses.filter((r) => r.status === 409)) {
+      expect(r.body).toEqual({ errorMessage: "No hay plazas libres" });
+    }
+    expect((await Calles.findById(calle._id)).coches).toHaveLength(4);
+  }, 30000);
+
+  // Regression probes from the independent verification of T6.
+  it("a server-rejected pull while moving rolls the whole move back", async () => {
+    const { user, auth } = await loginAs();
+    const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+    const db = mongoose.connection.db;
+    // the database itself rejects any write to street A, so the pull fails
+    await db.command({ collMod: "calles", validator: { $expr: { $ne: ["$name", "A"] } }, validationLevel: "strict", validationAction: "error" });
+    let res;
+    try {
+      res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+    } finally {
+      await db.command({ collMod: "calles", validator: {}, validationLevel: "off" });
+    }
+
+    expect(res.status).toBe(500);
+    expect((await Calles.collection.findOne({ _id: calleA._id })).coches.map(String)).toEqual([car._id.toString()]);
+    expect((await Calles.collection.findOne({ _id: calleB._id })).coches).toEqual([]);
+    expect((await Cars.collection.findOne({ _id: car._id })).parkVersion).toBeUndefined();
+  });
+
+  it("deleting a car while it is being moved never leaves its id on a street", async () => {
+    const { user, auth } = await loginAs();
+    const calleA = await createCalle({ name: "A" });
+    const calleB = await createCalle({ name: "B" });
+    for (let i = 0; i < ITERATIONS; i++) {
+      const car = await Cars.create({ modelo: "Ibiza", owner: user._id });
+      await Calles.updateOne({ _id: calleA._id }, { $set: { coches: [car._id] } });
+      const [move, del] = await Promise.all([
+        api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth),
+        api().delete(`/api/car/${car._id}`).set("Authorization", auth),
+      ]);
+      expect(del.status).toBe(200);
+      expect([200, 404]).toContain(move.status);
+      expect(await streetsWith(car._id)).toEqual([]);
+    }
+  }, 30000);
+
+  it("a move and a new park racing for the last space never exceed capacity", async () => {
+    const { user, auth } = await loginAs();
+    const moving = await Cars.create({ modelo: "M", owner: user._id });
+    const fresh = await Cars.create({ modelo: "F", owner: user._id });
+    const calleA = await createCalle({ name: "A", coches: [moving._id] });
+    const calleB = await createCalle({ name: "B", numAparcamientos: 1 });
+
+    const res = await Promise.all(
+      [moving, fresh].map((c) => api().post(`/api/calle/${calleB._id}/coches/${c._id}`).set("Authorization", auth))
+    );
+
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    const onB = (await Calles.findById(calleB._id)).coches.map(String);
+    expect(onB).toHaveLength(1);
+    const onA = (await Calles.findById(calleA._id)).coches.map(String);
+    expect(onA).toEqual(onB[0] === moving._id.toString() ? [] : [moving._id.toString()]);
+  });
+});
+
+async function forgedAdminToken() {
+  const { createRequire } = await import("node:module");
+  const jwt = createRequire(import.meta.url)("jsonwebtoken");
+  return jwt.sign({ _id: unknownId(), role: "admin" }, "not-the-secret", { algorithm: "HS256" });
+}
