@@ -1,4 +1,5 @@
 const router = require("express").Router();
+const mongoose = require("mongoose");
 const Calles = require("../models/Calles.model");
 const User = require("../models/User.model");
 const Cars = require("../models/Cars.models")
@@ -267,6 +268,11 @@ router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, nex
   try {    
     // solo el dueño del coche o un admin pueden quitarlo; el admin también
     // puede quitar el id de un coche que ya no existe
+    // un id con formato inválido no puede ser de ningún coche (ni siquiera para el admin)
+    if (!mongoose.isValidObjectId(cocheId)) {
+      res.status(404).json("Coche no encontrado")
+      return;
+    }
     if (req.payload.role !== "admin") {
       const coche = await Cars.exists({ _id: cocheId, owner: req.payload._id })
       if (!coche) {

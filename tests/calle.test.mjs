@@ -470,3 +470,82 @@ describe("unparking ownership (S5, S6)", () => {
     expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
   });
 });
+
+// Regression probes from the independent verification of T2.
+describe("park/unpark guards: malformed ids, admin and forged tokens", () => {
+  const snapshot = async () => JSON.stringify(await Calles.find().sort({ _id: 1 }).lean());
+  const ownCar = (owner, matricula = "1234ABC") => Cars.create({ modelo: "Ibiza", matricula, owner });
+
+  it("answers 404 for a malformed car id on park and changes nothing", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+    const before = await snapshot();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/not-an-id`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ errorMessage: "Recurso no encontrado" });
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("does not let an admin park another user's car", async () => {
+    const { user } = await loginAs();
+    const { auth } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+
+    const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Coche no encontrado");
+    expect((await Calles.findById(calle._id)).coches).toHaveLength(0);
+  });
+
+  it("ignores a role sent in the query or body and rejects a token signed with another secret", async () => {
+    const { user } = await loginAs({ username: "ana" });
+    const { auth: intruder } = await loginAs({ username: "luis" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+    const before = await snapshot();
+    const path = `/api/calle/${calle._id}/coches/${car._id}`;
+
+    const viaBody = await api().delete(`${path}?role=admin`).set("Authorization", intruder).send({ role: "admin" });
+    const forged = await api().delete(path).set("Authorization", `Bearer ${await forgedAdminToken()}`);
+
+    expect(viaBody.status).toBe(404);
+    expect(viaBody.body).toBe("Coche no encontrado");
+    expect(forged.status).toBe(401);
+    expect(forged.body).toEqual({ errorMessage: "Token no valido o no hay token" });
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("answers 404 when an admin unparks from an unknown street", async () => {
+    const { auth } = await loginAs({ username: "admin1", role: "admin" });
+
+    const res = await api().delete(`/api/calle/${unknownId()}/coches/${unknownId()}`).set("Authorization", auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toBe("Calle no encontrada");
+  });
+
+  it("answers 404 for malformed ids on unpark, for users and admins, and changes nothing", async () => {
+    const { user, auth } = await loginAs();
+    const { auth: admin } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+    const before = await snapshot();
+
+    for (const who of [auth, admin]) {
+      const badCar = await api().delete(`/api/calle/${calle._id}/coches/bad`).set("Authorization", who);
+      const badStreet = await api().delete(`/api/calle/bad/coches/${car._id}`).set("Authorization", who);
+      expect([badCar.status, badStreet.status]).toEqual([404, 404]);
+    }
+    expect(await snapshot()).toBe(before);
+  });
+});
+
+async function forgedAdminToken() {
+  const { createRequire } = await import("node:module");
+  const jwt = createRequire(import.meta.url)("jsonwebtoken");
+  return jwt.sign({ _id: unknownId(), role: "admin" }, "not-the-secret", { algorithm: "HS256" });
+}
