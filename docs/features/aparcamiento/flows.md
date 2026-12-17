@@ -118,20 +118,20 @@ sequenceDiagram
     participant K as MongoDB calles
     U->>R: DELETE /api/calle/:calleId/coches/:cocheId
     alt cocheId no es un ObjectId válido
-        R-->>U: 404 "Coche no encontrado"
-    else role distinto de admin
+        R-->>U: 404 "Coche no encontrado" (no cambia nada)
+    else role distinto de admin y el coche no es suyo o no existe
         R->>C: exists({_id: cocheId, owner: payload._id})
-        alt no es suyo o no existe
-            R-->>U: 404 "Coche no encontrado"
+        C-->>R: null
+        R-->>U: 404 "Coche no encontrado" (no cambia nada)
+    else admin, o el coche es suyo
+        R->>K: findByIdAndUpdate(calleId, $pull coches)
+        alt calleId mal formado
+            R-->>U: 404 {errorMessage: "Recurso no encontrado"}
+        else calle inexistente
+            R-->>U: 404 "Calle no encontrada"
+        else
+            R-->>U: 200 {message: "Coche quitado de la calle"}
         end
-    end
-    R->>K: findByIdAndUpdate(calleId, $pull coches)
-    alt calleId mal formado
-        R-->>U: 404 {errorMessage: "Recurso no encontrado"}
-    else calle inexistente
-        R-->>U: 404 "Calle no encontrada"
-    else
-        R-->>U: 200 {message: "Coche quitado de la calle"}
     end
 ```
 

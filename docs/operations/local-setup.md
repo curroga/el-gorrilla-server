@@ -45,7 +45,7 @@ npm run dev
 
 Las variables y sus valores por defecto están en [config.md](config.md). La primera vez, el healthcheck de Docker inicia la réplica (`rs.initiate()` en `docker-compose.yml`).
 
-Para usar el cliente ([el-gorrilla-client](https://github.com/curroga/el-gorrilla-client)), arráncalo con `npm run dev` en su repositorio (Vite en el puerto 3000, el origen que la API acepta por defecto) y resuelve antes la diferencia de puertos de la sección siguiente.
+Para usar el cliente ([el-gorrilla-client](https://github.com/curroga/el-gorrilla-client)), arráncalo con `npm run dev` en su repositorio (Vite en el puerto 3000, el origen que la API acepta por defecto) y antes resuelve la diferencia de puertos: el cliente llama por defecto a `http://localhost:5000/api` y la API escucha en `5005`, así que arranca el cliente con `VITE_SERVER_URL=http://localhost:5005/api` o pon `PORT=5000` en `env/.env` (detalle en [Problemas habituales](#problemas-habituales) y [config.md](config.md)).
 
 ## Comprobar que funciona
 
