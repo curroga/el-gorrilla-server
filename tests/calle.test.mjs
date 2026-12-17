@@ -848,3 +848,17 @@ describe("invalid street data (S7)", () => {
     expect((await User.collection.findOne({ _id: user._id })).favoritos).toEqual([]);
   });
 });
+
+// Express 5 forwards a rejected async handler to the central error handler
+// (the routes have no try/catch of their own): it must answer the generic 500.
+describe("async handler failures", () => {
+  it("GET favoritos with a valid token for a deleted user answers the generic 500", async () => {
+    const { user, auth } = await loginAs();
+    await User.deleteOne({ _id: user._id });
+
+    const res = await api().get("/api/calle/favoritos").set("Authorization", auth);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: "Internal server error. Check the server console" });
+  });
+});

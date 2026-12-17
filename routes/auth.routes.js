@@ -6,8 +6,6 @@ const {isAuthenticated} = require("../middlewares/auth.middlewares.js");
 
 //POST "/api/auth/signup" => registrar a un usuario
 router.post("/signup", async (req, res, next) => {
-  
-  
   const { username, email, password, role } =req.body
 
   // 1. Hacer validaciones de Backend
@@ -88,18 +86,17 @@ router.post("/login", async (req, res, next) => {
     res.status(400).json({ errorMessage: "Formato de datos no válido" })
     return;
   }
-    
- try {
-   // validar que el username sea único, no este registrado
-   const foundUser = await User.findOne({ username: username })
-   if(foundUser === null) {
-     res.status(401).json({errorMessage: "Credenciales no validas"})
-     return;
+
+  // buscar al usuario por su username
+  const foundUser = await User.findOne({ username: username })
+  if(foundUser === null) {
+    res.status(401).json({errorMessage: "Credenciales no validas"})
+    return;
   }
   const isPasswordValid = await bcrypt.compare(password, foundUser.password);
   if(isPasswordValid === false) {
-     res.status(401).json({errorMessage: "Credenciales no validas"}) // Mismo mensaje para no dar pistas
-     return;
+    res.status(401).json({errorMessage: "Credenciales no validas"}) // Mismo mensaje para no dar pistas
+    return;
   }
 
   // 2. crear el TOKEN (algo parecido a la sesion) y enviarlo al cliente
@@ -115,26 +112,16 @@ router.post("/login", async (req, res, next) => {
   const authToken = jwt.sign(
     payload,
     process.env.TOKEN_SECRET,
-     { algorithm: "HS256", expiresIn: "3h"}
+    { algorithm: "HS256", expiresIn: "3h"}
   )
- 
- 
+
   // enviar el token al cliente
   res.status(200).json({ authToken: authToken})
-  
- } catch (error) {
-  next(error)
- }
-
 })
 
 //GET "/api/auth/verify" => para que el BE le diga al FE si el ususuario ya ha sido validado
 router.get("/verify", isAuthenticated, (req, res, next) => {
-
-  //console.log(req.payload) // vemos la info del usuario que se ha logeado(pero de los que se han autenticado)
-  
   res.status(200).json(req.payload)
-  
 })
 
 
