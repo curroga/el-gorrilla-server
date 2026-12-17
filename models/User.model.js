@@ -24,15 +24,14 @@ const userSchema = new Schema(
       type: String,
       enum: ["user", "admin"],
       default: "user"
-      
-    },    
+    },
     favoritos: [{
       type: mongoose.Schema.Types.ObjectId,
       ref: "Calles"
     }]
   },
   {
-    // this second object adds extra properties: `createdAt` and `updatedAt`    
+    // añade createdAt y updatedAt
     timestamps: true
   }
 );
