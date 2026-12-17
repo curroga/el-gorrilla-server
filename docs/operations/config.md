@@ -48,6 +48,6 @@ Quién cambia cada variable en cada entorno: TBD (owner: curroga); solo existe e
 
 ## Open questions
 
-- ¿Qué puerto por defecto debe quedar, 5000 o 5005? (owner: curroga)
+- ~~¿Qué puerto por defecto debe quedar, 5000 o 5005?~~ Decidido: se queda **5000**, el del cliente. Falta cambiar el `PORT` por defecto de `server.js` ([#21](https://github.com/curroga/el-gorrilla-server/issues/21)).
 - ¿Se añade un `env/.env.example` con las variables (sin valores secretos)? (owner: curroga)
 - ¿Dónde se guardarán `TOKEN_SECRET` y `MONGODB_URI` en producción? (owner: curroga)
