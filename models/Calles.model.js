@@ -40,7 +40,7 @@ const calleSchema = new mongoose.Schema ({
 // ese valor equivale al ajuste manual. Si una calle aún no tiene
 // ocupadosExternos, se usa el numOcupados guardado (sin migrar los datos).
 // Solo cuenta un entero >= 0; cualquier otro valor guardado cuenta como 0.
-// La comprobación de plazas de routes/calle.routes.js aplica la misma regla.
+// Aparcar ya no comprueba las plazas (ADR 0004): esta cuenta solo se muestra.
 const plazasValidas = (value) => (Number.isInteger(value) && value >= 0 ? value : 0)
 
 calleSchema.pre("init", function (raw) {

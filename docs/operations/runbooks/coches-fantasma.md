@@ -13,7 +13,7 @@ status: current
 
 # Coches fantasma ocupan plazas
 
-**Síntomas:** una calle muestra menos plazas libres (`numLibres`) de las reales, o devuelve `409 No hay plazas libres` aunque no haya coches de la app aparcados. En `coches` de la calle aparecen ids que no corresponden a ningún coche existente ([coche fantasma](../../glossary.md)).
+**Síntomas:** una calle muestra menos plazas libres (`numLibres`) de las reales aunque no haya coches de la app aparcados (desde el [ADR 0004](../../adr/0004-avisos-como-eventos.md) aparcar ya no responde `409`). En `coches` de la calle aparecen ids que no corresponden a ningún coche existente ([coche fantasma](../../glossary.md)).
 
 **Impacto:** los usuarios no pueden aparcar en esa calle aunque tenga sitio. `numOcupados` cuenta cada id de `coches` (`models/Calles.model.js:calleSchema.virtual("numOcupados")`).
 

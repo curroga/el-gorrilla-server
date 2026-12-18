@@ -281,7 +281,8 @@ describe("parking cars on a street", () => {
     expect(after.body).toMatchObject({ numOcupados: 1, numLibres: 0 });
   });
 
-  it("rejects parking with 409 when the admin adjustment fills the street", async () => {
+  // S4 (fase 1): el total es solo la capacidad de la calle; aparcar ya no se bloquea
+  it("parks even when the admin adjustment fills the street", async () => {
     const { user, auth } = await loginAs();
     const parked = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
@@ -289,12 +290,12 @@ describe("parking cars on a street", () => {
 
     const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
 
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ errorMessage: "No hay plazas libres" });
-    expect((await Calles.findById(calle._id)).coches).toHaveLength(1);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche añadido a la calle" });
+    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([parked._id.toString(), car._id.toString()]);
   });
 
-  it("rejects parking with 409 when a legacy stored numOcupados fills the street", async () => {
+  it("parks even when a legacy stored numOcupados fills the street", async () => {
     const { user, auth } = await loginAs();
     const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
     const { insertedId } = await Calles.collection.insertOne({
@@ -303,11 +304,11 @@ describe("parking cars on a street", () => {
 
     const res = await api().post(`/api/calle/${insertedId}/coches/${car._id}`).set("Authorization", auth);
 
-    expect(res.status).toBe(409);
-    expect((await Calles.collection.findOne({ _id: insertedId })).coches).toEqual([]);
+    expect(res.status).toBe(200);
+    expect((await Calles.collection.findOne({ _id: insertedId })).coches.map(String)).toEqual([car._id.toString()]);
   });
 
-  it("rejects parking on a full street with 409 and changes nothing", async () => {
+  it("parks on a full street and the count shows it over capacity", async () => {
     const { user, auth } = await loginAs();
     const parked = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const car = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
@@ -315,9 +316,11 @@ describe("parking cars on a street", () => {
 
     const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
 
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ errorMessage: "No hay plazas libres" });
-    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([parked._id.toString()]);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche añadido a la calle" });
+    expect((await Calles.findById(calle._id)).coches.map(String)).toEqual([parked._id.toString(), car._id.toString()]);
+    const details = await api().get(`/api/calle/${calle._id}`).set("Authorization", auth);
+    expect(details.body).toMatchObject({ numAparcamientos: 1, numOcupados: 2, numLibres: 0 });
   });
 
   it("parks on a legacy street stored without a coches field", async () => {
@@ -403,7 +406,7 @@ describe("parking ownership and moving (S3, S4)", () => {
     expect(detailsA.body).toMatchObject({ numOcupados: 0, numLibres: 10 });
   });
 
-  it("rejects moving onto a full street with 409 and keeps the car on A only", async () => {
+  it("moves onto a full street (S4 fase 1): the car ends on B only", async () => {
     const { user, auth } = await loginAs();
     const car = await Cars.create({ modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
     const other = await Cars.create({ modelo: "León", matricula: "1234ABC", owner: user._id });
@@ -412,10 +415,10 @@ describe("parking ownership and moving (S3, S4)", () => {
 
     const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
 
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ errorMessage: "No hay plazas libres" });
-    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
-    expect(await cochesOf(calleB)).toEqual([other._id.toString()]);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: "Coche añadido a la calle" });
+    expect(await cochesOf(calleA)).toEqual([]);
+    expect(await cochesOf(calleB)).toEqual([other._id.toString(), car._id.toString()]);
   });
 });
 
@@ -639,7 +642,7 @@ describe("park/move/delete races (S10)", () => {
     expect(street.body.coches).toEqual([before.body]);
   });
 
-  it("four parallel parks on the last free space: exactly one wins, the rest get 409", async () => {
+  it("four parallel parks on the last free space all succeed (S4 fase 1)", async () => {
     const { user, auth } = await loginAs();
     const parked = await Promise.all([1, 2, 3].map((n) => Cars.create({ modelo: `P${n}`, matricula: "1234ABC", owner: user._id })));
     const calle = await createCalle({ numAparcamientos: 4, coches: parked.map((c) => c._id) });
@@ -649,12 +652,9 @@ describe("park/move/delete races (S10)", () => {
       cars.map((car) => api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth))
     );
 
-    const statuses = responses.map((r) => r.status).sort();
-    expect(statuses).toEqual([200, 409, 409, 409]);
-    for (const r of responses.filter((r) => r.status === 409)) {
-      expect(r.body).toEqual({ errorMessage: "No hay plazas libres" });
-    }
-    expect((await Calles.findById(calle._id)).coches).toHaveLength(4);
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    for (const r of responses) expect(r.body).toEqual({ message: "Coche añadido a la calle" });
+    expect((await Calles.findById(calle._id)).coches).toHaveLength(7);
   }, 30000);
 
   // Regression probes from the independent verification of T6.
@@ -696,7 +696,7 @@ describe("park/move/delete races (S10)", () => {
     }
   }, 30000);
 
-  it("a move and a new park racing for the last space never exceed capacity", async () => {
+  it("a move and a new park racing for the last space both succeed (S4 fase 1)", async () => {
     const { user, auth } = await loginAs();
     const moving = await Cars.create({ modelo: "M", matricula: "1234ABC", owner: user._id });
     const fresh = await Cars.create({ modelo: "F", matricula: "1234ABC", owner: user._id });
@@ -707,11 +707,10 @@ describe("park/move/delete races (S10)", () => {
       [moving, fresh].map((c) => api().post(`/api/calle/${calleB._id}/coches/${c._id}`).set("Authorization", auth))
     );
 
-    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(res.map((r) => r.status)).toEqual([200, 200]);
     const onB = (await Calles.findById(calleB._id)).coches.map(String);
-    expect(onB).toHaveLength(1);
-    const onA = (await Calles.findById(calleA._id)).coches.map(String);
-    expect(onA).toEqual(onB[0] === moving._id.toString() ? [] : [moving._id.toString()]);
+    expect(onB.sort()).toEqual([moving._id.toString(), fresh._id.toString()].sort());
+    expect((await Calles.findById(calleA._id)).coches).toEqual([]);
   });
 });
 
