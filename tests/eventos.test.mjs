@@ -3,7 +3,7 @@
 // acepta solo las respuestas de los vecinos. Los eventos se leen de la colección
 // directamente porque todavía no hay ninguna ruta que los liste.
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { api, Calles, Cars, connected, loginAs, mongoose } from "./helpers.mjs";
+import { api, Calles, Cars, connected, Eventos, loginAs, mongoose } from "./helpers.mjs";
 
 beforeAll(connected);
 
@@ -111,6 +111,86 @@ describe("park writes an aparcado event (S3)", () => {
     expect(await storedEvents()).toEqual([]);
     expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
     expect(await cochesOf(calleB)).toEqual([]);
+  });
+});
+
+describe("event writes fail or race safely (S3, S4)", () => {
+  it("a failed aparcado write while moving A to B answers 500, stores nothing and keeps the car on A", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calleA = await createCalle({ name: "A", coches: [car._id] });
+    const calleB = await createCalle({ name: "B" });
+    const spy = vi.spyOn(Eventos, "create").mockRejectedValueOnce(new Error("simulated event write failure"));
+
+    try {
+      const res = await api().post(`/api/calle/${calleB._id}/coches/${car._id}`).set("Authorization", auth);
+      expect(res.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await storedEvents()).toEqual([]);
+    expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+    expect(await cochesOf(calleB)).toEqual([]);
+  });
+
+  it("a failed hueco_libre write while the owner unparks answers 500, stores nothing and keeps the car parked", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+    const spy = vi.spyOn(Eventos, "create").mockRejectedValueOnce(new Error("simulated event write failure"));
+
+    try {
+      const res = await api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth);
+      expect(res.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await storedEvents()).toEqual([]);
+    expect(await cochesOf(calle)).toEqual([car._id.toString()]);
+  });
+
+  it("four parallel owner unparks of the same car all answer 200 and write exactly one hueco_libre", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calle = await createCalle({ coches: [car._id] });
+
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => api().delete(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth)),
+    );
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect(await cochesOf(calle)).toEqual([]);
+    expect((await storedEvents()).map((e) => e.tipo)).toEqual(["hueco_libre"]);
+  });
+
+  it("four parallel parks of the same car on the same calle all answer 200 and write exactly one aparcado", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth)),
+    );
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect(await cochesOf(calle)).toEqual([car._id.toString()]);
+    expect((await storedEvents()).map((e) => e.tipo)).toEqual(["aparcado"]);
+  });
+
+  it("four different cars parked in parallel on a calle with one plaza all answer 200 and write four aparcado", async () => {
+    const { user, auth } = await loginAs();
+    const cars = await Promise.all(["Ibiza", "León", "Arona", "Ateca"].map((modelo) => ownCar(user._id, modelo)));
+    const calle = await createCalle({ numAparcamientos: 1 });
+
+    const responses = await Promise.all(
+      cars.map((car) => api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth)),
+    );
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect((await cochesOf(calle)).sort()).toEqual(cars.map((c) => c._id.toString()).sort());
+    const events = await storedEvents();
+    expect(events.map((e) => e.tipo)).toEqual(["aparcado", "aparcado", "aparcado", "aparcado"]);
+    expect(events.every((e) => e.calle.toString() === calle._id.toString())).toBe(true);
   });
 });
 
@@ -301,6 +381,8 @@ describe("POST /api/calle/:calleId/eventos (S8)", () => {
     ["huecos_vistos with a valor that is not a string", { tipo: "huecos_vistos", valor: { n: 2 } }, VALOR_MSG],
     ["habia_sitio with a valor", { tipo: "habia_sitio", valor: "pocos" }, "Solo los eventos huecos_vistos llevan valor"],
     ["no_habia_sitio with a valor", { tipo: "no_habia_sitio", valor: "ninguno" }, "Solo los eventos huecos_vistos llevan valor"],
+    ["habia_sitio with a null valor", { tipo: "habia_sitio", valor: null }, "Solo los eventos huecos_vistos llevan valor"],
+    ["habia_sitio with an empty valor", { tipo: "habia_sitio", valor: "" }, "Solo los eventos huecos_vistos llevan valor"],
   ])("rejects %s with 400, stores nothing and leaves the calle unchanged", async (_case, body, errorMessage) => {
     const { auth } = await loginAs();
     const calle = await createCalle();

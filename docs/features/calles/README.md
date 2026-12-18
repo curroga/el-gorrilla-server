@@ -83,6 +83,7 @@ La cuenta solo se muestra: aparcar ya no la comprueba ([ADR 0004](../../adr/0004
 - [Modelo de datos](data.md): entidad `Calles` y la relación de favoritos.
 - [Estados](states.md): estados derivados de ocupación de una calle.
 - [Flujos](flows.md): edición de una calle por el admin, lectura con ocupación calculada y favoritos.
+- [Niveles de disponibilidad](disponibilidad.md): cálculo al leer de los niveles 1, 1b, 2 y 3 a partir de los eventos de una calle (`services/disponibilidad.js`).
 
 ## Hallazgos
 
@@ -103,4 +104,4 @@ La cuenta solo se muestra: aparcar ya no la comprueba ([ADR 0004](../../adr/0004
 
 ## Ver también
 
-[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [Glosario](../../glossary.md) · [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md) · [ADR 0004](../../adr/0004-avisos-como-eventos.md)
+[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [Disponibilidad](disponibilidad.md) · [Glosario](../../glossary.md) · [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md) · [ADR 0004](../../adr/0004-avisos-como-eventos.md)

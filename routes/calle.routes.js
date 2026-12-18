@@ -5,7 +5,7 @@ const User = require("../models/User.model");
 const Cars = require("../models/Cars.models")
 const Eventos = require("../models/Eventos.model")
 const { TIPOS_DE_VECINO } = require("../models/Eventos.model")
-const { TIPO_EVENTO_VECINO_MSG } = require("../models/messages")
+const { TIPO_EVENTO_VECINO_MSG, VALOR_SOLO_HUECOS_MSG } = require("../models/messages")
 const {isAuthenticated, isAdmin} = require("../middlewares/auth.middlewares.js");
 
 
@@ -237,6 +237,13 @@ router.post("/:calleId/eventos", isAuthenticated, async (req, res, next) => {
 
   if (!TIPOS_DE_VECINO.includes(tipo)) {
     res.status(400).json({ errorMessage: TIPO_EVENTO_VECINO_MSG })
+    return;
+  }
+
+  // habia_sitio / no_habia_sitio no llevan valor: cualquier valor enviado
+  // (también null o "") se rechaza con el mismo mensaje
+  if (tipo !== "huecos_vistos" && Object.hasOwn(req.body, "valor")) {
+    res.status(400).json({ errorMessage: VALOR_SOLO_HUECOS_MSG })
     return;
   }
 
