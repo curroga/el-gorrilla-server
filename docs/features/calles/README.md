@@ -83,7 +83,7 @@ La cuenta solo se muestra: aparcar ya no la comprueba ([ADR 0004](../../adr/0004
 - [Modelo de datos](data.md): entidad `Calles` y la relación de favoritos.
 - [Estados](states.md): estados derivados de ocupación de una calle.
 - [Flujos](flows.md): edición de una calle por el admin, lectura con ocupación calculada y favoritos.
-- [Niveles de disponibilidad](disponibilidad.md): cálculo al leer de los niveles 1, 1b, 2 y 3 a partir de los eventos de una calle (`services/disponibilidad.js`).
+- [Niveles de disponibilidad](disponibilidad.md): cálculo al leer de los niveles 1, 1b, 2 y 3 a partir de los eventos de una calle (`services/disponibilidad.js`), con límites por usuario; lo sirve sin login `GET /api/calle/publico`.
 
 ## Hallazgos
 
@@ -93,7 +93,7 @@ La cuenta solo se muestra: aparcar ya no la comprueba ([ADR 0004](../../adr/0004
 - `F-CALLES-4`: `GET /` y `GET /:calleId` hacen `populate("coches")` y devuelven los coches de **todos** los usuarios (`modelo`, `matricula`, `color`, `owner`), mientras que `GET /api/car/:carId` solo enseña un coche a su dueño (`routes/cars.routes.js`). Revisar si es intencionado.
 - `F-CALLES-5`: `POST /` no acepta `ocupadosExternos`: solo se puede fijar después con `PATCH`.
 - `F-CALLES-6`: `GET /favoritos` hace `populate("favoritos")` y luego vuelve a consultar las calles con `$in`; el `populate` no se usa. Con un usuario borrado y un token aún válido responde `500` (test fijado "GET favoritos with a valid token for a deleted user answers the generic 500").
-- `F-CALLES-7`: borrar una calle con coches aparcados los deja sin calle sin avisar a sus dueños. Sus eventos se quedan en `eventos` apuntando a una calle que ya no existe.
+- `F-CALLES-7`: borrar una calle con coches aparcados los deja sin calle sin avisar a sus dueños. Sus eventos se quedan en `eventos` apuntando a una calle que ya no existe; el mapa público (`GET /api/calle/publico`) solo lee eventos de calles que existen, así que los ignora.
 
 ## Open questions
 

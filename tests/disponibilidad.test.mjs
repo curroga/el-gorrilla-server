@@ -312,3 +312,135 @@ describe("time limits (S6)", () => {
     expect(calcularDisponibilidad(eventos, at(TUESDAY_10), { ventanaAvisosMin: 5 }).disponibilidad).toEqual({ nivel: "3", tipo: "sin_datos" });
   });
 });
+
+describe("fecha formats (advisory R3-001)", () => {
+  it("accepts fecha as an ISO string", () => {
+    expect(calcularDisponibilidad([{ tipo: "hueco_libre", fecha: "2026-12-15T09:55:00+01:00" }], at(TUESDAY_10)).disponibilidad)
+      .toEqual({ nivel: "1", tipo: "hueco_avisado", minutos: 5 });
+  });
+  it("accepts fecha as epoch milliseconds", () => {
+    const ms = new Date("2026-12-15T09:57:00+01:00").getTime();
+    expect(calcularDisponibilidad([{ tipo: "huecos_vistos", valor: "varios", fecha: ms }], at(TUESDAY_10)).disponibilidad)
+      .toEqual({ nivel: "1b", tipo: "huecos_vistos", valor: "varios", minutos: 3 });
+  });
+  it("ignores an event whose fecha cannot be parsed (no nivel 1, no consumption, no llegada)", () => {
+    const eventos = [
+      { tipo: "hueco_libre", fecha: "2026-12-15T09:55:00+01:00" },
+      { tipo: "aparcado", fecha: "no es una fecha" },
+      { tipo: "hueco_libre", fecha: "ayer" },
+      ...llegadas({ conSitio: 2, sinSitio: 0 }),
+      { tipo: "habia_sitio", fecha: "2026-13-45T10:10:00+01:00" },
+    ];
+    expect(calcularDisponibilidad(eventos, at(TUESDAY_10))).toEqual({
+      disponibilidad: { nivel: "1", tipo: "hueco_avisado", minutos: 5 },
+      historico: null,
+    });
+  });
+});
+
+describe("one usuario cannot control a calle (S14)", () => {
+  const de = (usuario, tipo, fecha, valor) => ({ ...ev(tipo, fecha, valor), usuario });
+
+  describe("nivel 1: only the latest hueco_libre of each usuario counts", () => {
+    it("two huecos from the same usuario and one aparcado → none left", () => {
+      const eventos = [
+        de("ana", "hueco_libre", "2026-12-15T09:50:00+01:00"),
+        de("ana", "hueco_libre", "2026-12-15T09:55:00+01:00"),
+        de("luis", "aparcado", "2026-12-15T09:57:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "3", tipo: "sin_datos" });
+    });
+    it("the latest hueco of the usuario is the one shown", () => {
+      const eventos = [de("ana", "hueco_libre", "2026-12-15T09:50:00+01:00"), de("ana", "hueco_libre", "2026-12-15T09:56:00+01:00")];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "1", tipo: "hueco_avisado", minutos: 4 });
+    });
+    it("huecos from two different usuarios and one aparcado → one left", () => {
+      const eventos = [
+        de("ana", "hueco_libre", "2026-12-15T09:50:00+01:00"),
+        de("eva", "hueco_libre", "2026-12-15T09:55:00+01:00"),
+        de("luis", "aparcado", "2026-12-15T09:57:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "1", tipo: "hueco_avisado", minutos: 5 });
+    });
+    it("park/unpark cycling by one usuario leaves at most one hueco", () => {
+      const eventos = [
+        de("ana", "hueco_libre", "2026-12-15T09:50:00+01:00"),
+        de("ana", "aparcado", "2026-12-15T09:51:00+01:00"),
+        de("ana", "hueco_libre", "2026-12-15T09:52:00+01:00"),
+        de("ana", "aparcado", "2026-12-15T09:53:00+01:00"),
+        de("ana", "hueco_libre", "2026-12-15T09:54:00+01:00"),
+        de("luis", "aparcado", "2026-12-15T09:58:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "3", tipo: "sin_datos" });
+    });
+    it("usuario ids are compared as text (ObjectId-like values)", () => {
+      const id = (s) => ({ toString: () => s });
+      const eventos = [
+        de(id("a1"), "hueco_libre", "2026-12-15T09:50:00+01:00"),
+        de(id("a1"), "hueco_libre", "2026-12-15T09:55:00+01:00"),
+        de(id("l1"), "aparcado", "2026-12-15T09:57:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "3", tipo: "sin_datos" });
+    });
+    it("events without usuario (e.g. a future cámara) are not deduplicated", () => {
+      const eventos = [
+        ev("hueco_libre", "2026-12-15T09:50:00+01:00"),
+        ev("hueco_libre", "2026-12-15T09:55:00+01:00"),
+        de("luis", "aparcado", "2026-12-15T09:57:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "1", tipo: "hueco_avisado", minutos: 5 });
+    });
+  });
+
+  describe("nivel 1b: only the latest huecos_vistos of each usuario counts", () => {
+    it("the usuario's latest answer replaces their earlier one", () => {
+      const eventos = [de("ana", "huecos_vistos", "2026-12-15T09:58:00+01:00", "ninguno"), de("ana", "huecos_vistos", "2026-12-15T09:50:00+01:00", "varios")];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).disponibilidad).toEqual({ nivel: "1b", tipo: "huecos_vistos", valor: "ninguno", minutos: 2 });
+    });
+  });
+
+  describe("base histórica: at most one llegada per usuario per local day and hour", () => {
+    it("three no_habia_sitio from one usuario in the same slot count once", () => {
+      const eventos = [
+        de("ana", "no_habia_sitio", "2026-12-14T10:05:00+01:00"),
+        de("ana", "no_habia_sitio", "2026-12-14T10:25:00+01:00"),
+        de("ana", "no_habia_sitio", "2026-12-14T10:45:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10))).toEqual({ disponibilidad: { nivel: "3", tipo: "sin_datos" }, historico: null });
+    });
+    it("the usuario's latest event in the slot is the one that counts", () => {
+      const eventos = [
+        de("ana", "aparcado", "2026-12-14T10:10:00+01:00"),
+        de("ana", "no_habia_sitio", "2026-12-14T10:40:00+01:00"),
+        de("eva", "habia_sitio", "2026-12-14T10:20:00+01:00"),
+        de("luis", "habia_sitio", "2026-12-11T10:20:00+01:00"),
+      ];
+      // (2 + 2) / (3 + 4) = 0.57 → a_veces; if the earlier aparcado counted it would be normalmente
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).historico).toEqual({ categoria: "a_veces", llegadas: 3 });
+    });
+    it("the same usuario on three different days counts three times", () => {
+      const eventos = [
+        de("ana", "aparcado", "2026-12-14T10:10:00+01:00"),
+        de("ana", "aparcado", "2026-12-11T10:10:00+01:00"),
+        de("ana", "aparcado", "2026-12-10T10:10:00+01:00"),
+      ];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).historico).toEqual({ categoria: "normalmente", llegadas: 3 });
+    });
+    it("different usuarios in the same slot each count", () => {
+      const eventos = ["ana", "eva", "luis"].map((u) => de(u, "aparcado", "2026-12-14T10:10:00+01:00"));
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).historico).toEqual({ categoria: "normalmente", llegadas: 3 });
+    });
+    it("events without usuario in the same slot are not deduplicated", () => {
+      const eventos = [ev("aparcado", "2026-12-14T10:05:00+01:00"), ev("aparcado", "2026-12-14T10:25:00+01:00"), ev("aparcado", "2026-12-14T10:45:00+01:00")];
+      expect(calcularDisponibilidad(eventos, at(TUESDAY_10)).historico).toEqual({ categoria: "normalmente", llegadas: 3 });
+    });
+  });
+});
+
+describe("inicioVentanaEventos (R4-001)", () => {
+  it("is ahora minus semanasHistorico weeks", () => {
+    const { inicioVentanaEventos } = require("../services/disponibilidad");
+    expect(inicioVentanaEventos(at(TUESDAY_10))).toEqual(new Date(at(TUESDAY_10).getTime() - 8 * 7 * 24 * 60 * MIN));
+    expect(inicioVentanaEventos(at(TUESDAY_10), { semanasHistorico: 1 })).toEqual(new Date(at(TUESDAY_10).getTime() - 7 * 24 * 60 * MIN));
+  });
+});

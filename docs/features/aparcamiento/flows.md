@@ -141,11 +141,17 @@ sequenceDiagram
     else tipo no es huecos_vistos, habia_sitio ni no_habia_sitio
         R-->>U: 400 {errorMessage: "El tipo de evento debe ser huecos_vistos, habia_sitio o no_habia_sitio"}
     else
-        R->>E: create {calle, tipo, valor, usuario: payload._id, fuente: vecino}
+        R->>R: validate {calle, tipo, valor, usuario: payload._id, fuente: vecino}
         alt valor no válido (ValidationError)
             R-->>U: 400 {errorMessage: mensaje del modelo}
         else
-            R-->>U: 201 {_id, calle, tipo, valor?, fuente, fecha}
+            R->>E: exists({calle, usuario, tipo, fecha > ahora − 10 min})
+            alt ya avisó de ese tipo en esa calle hace menos de 10 min
+                R-->>U: 429 {errorMessage: "Ya has avisado hace poco en esta calle"}
+            else
+                R->>E: save
+                R-->>U: 201 {_id, calle, tipo, valor?, fuente, fecha}
+            end
         end
     end
 ```
@@ -153,6 +159,8 @@ sequenceDiagram
 - Sin token, `isAuthenticated` responde `401` antes de leer nada.
 - `usuario`, `fuente`, `fecha` y `calle` del cuerpo se ignoran (test "ignores usuario, fuente, fecha and calle sent by the client"). La respuesta no incluye `usuario`.
 - Mensajes de validación: [data.md](data.md#validación-400).
+- Límite de abuso (S14): el mismo usuario no puede repetir el mismo `tipo` en la misma calle durante 10 min (`ESPERA_AVISO_REPETIDO_MIN`); otros usuarios, otros tipos y otras calles no se ven afectados. Un aviso no válido responde `400` antes que `429`. `aparcado` y `hueco_libre` (aparcar/liberar) no cuentan para este límite. Tests: `POST /api/calle/:calleId/eventos throttle (S14)` en `tests/eventos.test.mjs`.
+- La comprobación y la escritura no son atómicas: dos peticiones simultáneas pueden guardar los dos avisos. El cálculo cuenta a cada usuario una sola vez ([disponibilidad](../calles/disponibilidad.md#límites-por-usuario-s14)), así que no cambian la disponibilidad.
 
 ## Limpieza de coches fantasma (`scripts/clean-phantom-cars.js`)
 

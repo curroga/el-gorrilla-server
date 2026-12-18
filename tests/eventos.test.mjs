@@ -427,3 +427,108 @@ describe("POST /api/calle/:calleId/eventos (S8)", () => {
     expect(await storedEvents()).toEqual([]);
   });
 });
+
+describe("POST /api/calle/:calleId/eventos throttle (S14)", () => {
+  const path = (calle) => `/api/calle/${calle._id}/eventos`;
+  const THROTTLE = { errorMessage: "Ya has avisado hace poco en esta calle" };
+  const MIN = 60 * 1000;
+  const insertAgo = (calle, usuario, tipo, ms, valor) =>
+    eventos().insertOne({ calle: calle._id, usuario, tipo, fuente: "vecino", fecha: new Date(Date.now() - ms), ...(valor ? { valor } : {}) });
+
+  it("the same usuario sending the same tipo twice answers 429 the second time and stores nothing", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+
+    await api().post(path(calle)).set("Authorization", auth).send({ tipo: "huecos_vistos", valor: "pocos" }).expect(201);
+    const before = await snapshot();
+    const again = await api().post(path(calle)).set("Authorization", auth).send({ tipo: "huecos_vistos", valor: "varios" });
+
+    expect(again.status).toBe(429);
+    expect(again.body).toEqual(THROTTLE);
+    const events = await storedEvents();
+    expect(events.map((e) => [e.tipo, e.valor])).toEqual([["huecos_vistos", "pocos"]]);
+    expect(await snapshot()).toBe(before);
+  });
+
+  it.each(["habia_sitio", "no_habia_sitio"])("throttles %s sent 9 min ago by the same usuario", async (tipo) => {
+    const { user, auth } = await loginAs();
+    const calle = await createCalle();
+    await insertAgo(calle, user._id, tipo, 9 * MIN);
+
+    const res = await api().post(path(calle)).set("Authorization", auth).send({ tipo });
+
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual(THROTTLE);
+    expect(await storedEvents()).toHaveLength(1);
+  });
+
+  it("accepts the same tipo again after 10 min", async () => {
+    const { user, auth } = await loginAs();
+    const calle = await createCalle();
+    await insertAgo(calle, user._id, "habia_sitio", 11 * MIN);
+
+    const res = await api().post(path(calle)).set("Authorization", auth).send({ tipo: "habia_sitio" });
+
+    expect(res.status).toBe(201);
+    expect(await storedEvents()).toHaveLength(2);
+  });
+
+  it("another usuario is not affected", async () => {
+    const { user: ana } = await loginAs({ username: "ana" });
+    const { user: luis, auth: luisAuth } = await loginAs({ username: "luis" });
+    const calle = await createCalle();
+    await insertAgo(calle, ana._id, "habia_sitio", 1 * MIN);
+
+    const res = await api().post(path(calle)).set("Authorization", luisAuth).send({ tipo: "habia_sitio" });
+
+    expect(res.status).toBe(201);
+    const events = await storedEvents();
+    expect(events.map((e) => e.usuario.toString())).toEqual([ana._id.toString(), luis._id.toString()]);
+  });
+
+  it("another tipo from the same usuario is not affected", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+
+    await api().post(path(calle)).set("Authorization", auth).send({ tipo: "huecos_vistos", valor: "pocos" }).expect(201);
+    const res = await api().post(path(calle)).set("Authorization", auth).send({ tipo: "no_habia_sitio" });
+
+    expect(res.status).toBe(201);
+    expect((await storedEvents()).map((e) => e.tipo)).toEqual(["huecos_vistos", "no_habia_sitio"]);
+  });
+
+  it("the same tipo on another calle is not affected", async () => {
+    const { auth } = await loginAs();
+    const feria = await createCalle();
+    const relator = await createCalle({ name: "Relator" });
+
+    await api().post(path(feria)).set("Authorization", auth).send({ tipo: "habia_sitio" }).expect(201);
+    const res = await api().post(path(relator)).set("Authorization", auth).send({ tipo: "habia_sitio" });
+
+    expect(res.status).toBe(201);
+    expect(await storedEvents()).toHaveLength(2);
+  });
+
+  it("an aparcado or hueco_libre from park/unpark does not throttle the neighbour answers", async () => {
+    const { user, auth } = await loginAs();
+    const calle = await createCalle();
+    await insertAgo(calle, user._id, "aparcado", 1 * MIN);
+    await insertAgo(calle, user._id, "hueco_libre", 1 * MIN);
+
+    const res = await api().post(path(calle)).set("Authorization", auth).send({ tipo: "habia_sitio" });
+
+    expect(res.status).toBe(201);
+  });
+
+  it("an invalid request is still a 400, not a 429", async () => {
+    const { auth } = await loginAs();
+    const calle = await createCalle();
+
+    await api().post(path(calle)).set("Authorization", auth).send({ tipo: "huecos_vistos", valor: "pocos" }).expect(201);
+    const res = await api().post(path(calle)).set("Authorization", auth).send({ tipo: "huecos_vistos", valor: "muchos" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ errorMessage: "El valor debe ser ninguno, pocos o varios" });
+    expect(await storedEvents()).toHaveLength(1);
+  });
+});
