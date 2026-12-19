@@ -8,6 +8,7 @@ const MONGO_URI = require("./uri");
 const User = require("../models/User.model");
 const Calles = require("../models/Calles.model");
 const Cars = require("../models/Cars.models");
+const Eventos = require("../models/Eventos.model");
 
 // Promesa que se cumple cuando la base de datos está lista: conectada y con los
 // índices creados. El índice único de username/email es el que impide guardar dos
@@ -16,7 +17,7 @@ const Cars = require("../models/Cars.models");
 const ready = mongoose.connect(MONGO_URI).then(async (x) => {
   const dbName = x.connections[0].name;
   console.log(`Connected to Mongo! Database name: "${dbName}"`);
-  await Promise.all([User.init(), Calles.init(), Cars.init()]);
+  await Promise.all([User.init(), Calles.init(), Cars.init(), Eventos.init()]);
 });
 
 ready.catch((err) => {

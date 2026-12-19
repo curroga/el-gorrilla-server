@@ -30,9 +30,9 @@ El código está organizado por capas (`models/`, `routes/`, `middlewares/`); la
 | Funcionalidad | Qué hace |
 |---|---|
 | [auth](features/auth/README.md) | Registro, login con JWT y verificación del token; roles `user` y `admin` (`routes/auth.routes.js`, `middlewares/auth.middlewares.js`). |
-| [calles](features/calles/README.md) | Alta, edición y borrado de calles (solo admin), ocupación calculada al leer y calles favoritas de cada usuario (`routes/calle.routes.js`, `models/Calles.model.js`). |
+| [calles](features/calles/README.md) | Alta, edición y borrado de calles (solo admin), ocupación calculada al leer, calles favoritas de cada usuario y [niveles de disponibilidad](features/calles/disponibilidad.md) calculados a partir de los eventos (`routes/calle.routes.js`, `models/Calles.model.js`, `services/disponibilidad.js`). |
 | [coches](features/coches/README.md) | Coches de cada usuario: solo su dueño los ve, edita y borra; al borrar uno se saca de las calles (`routes/cars.routes.js`). |
-| [aparcamiento](features/aparcamiento/README.md) | Aparcar, mover y liberar un coche en una calle en una transacción que impide ocupar dos veces la última plaza; limpieza de coches fantasma (`routes/calle.routes.js`, `scripts/clean-phantom-cars.js`). |
+| [aparcamiento](features/aparcamiento/README.md) | Aparcar, mover y liberar un coche en una calle en una transacción; avisos de los vecinos como eventos (`aparcado`, `hueco_libre`, `huecos_vistos`, `habia_sitio`, `no_habia_sitio`); limpieza de coches fantasma (`routes/calle.routes.js`, `models/Eventos.model.js`, `scripts/clean-phantom-cars.js`). |
 
 ## Decisiones
 
@@ -41,6 +41,7 @@ El código está organizado por capas (`models/`, `routes/`, `middlewares/`); la
 | [0001](adr/0001-replica-set-y-transacciones.md) | accepted | MongoDB en réplica y transacciones para aparcar, mover y borrar coches. |
 | [0002](adr/0002-ocupacion-calculada-al-leer.md) | accepted | La ocupación de la calle (`numOcupados`, `numLibres`) se calcula al leer, no se guarda. |
 | [0003](adr/0003-jwt-en-localstorage-con-cabecera-bearer.md) | accepted | El JWT se guarda en `localStorage` del cliente y se envía como cabecera `Bearer`. |
+| [0004](adr/0004-avisos-como-eventos.md) | accepted | Los avisos de los vecinos se guardan como eventos inmutables y aparcar ya no se bloquea por la cuenta de plazas (sin `409`). |
 
 ## Arquitectura
 

@@ -56,14 +56,16 @@ A continuación se detallan los endpoints disponibles.
 | :------- | :-------------------------- | :----------------------------------------- | :--------------------- | :--------- |
 | `GET`    | `/`                         | Obtiene todas las calles.                  | **Sí**                 | No         |
 | `POST`   | `/`                         | Crea una nueva calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
+| `GET`    | `/publico`                  | Mapa público, **sin login**: `[{_id, name, positionMarker, disponibilidad, historico}]` por calle ([niveles](docs/features/calles/disponibilidad.md)). Nunca devuelve coches, dueños, usuarios, `ocupadosExternos`, plazas ni favoritos. Ignora la cabecera `Authorization`. | No                     | No         |
 | `GET`    | `/:calleId`                 | Obtiene los detalles de una calle.         | **Sí**                 | No         |
 | `PATCH`  | `/:calleId`                 | Actualiza una calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
 | `DELETE` | `/:calleId`                 | Elimina una calle.                         | **Sí**                 | **Sí**     |
 | `GET`    | `/favoritos`                | Obtiene las calles favoritas del usuario.  | **Sí**                 | No         |
 | `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos (400 si el id no es válido). | **Sí**                 | No         |
 | `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos (400 si el id no es válido). | **Sí**                 | No         |
-| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. | **Sí**                 | No         |
-| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin.     | **Sí**                 | No         |
+| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. No se bloquea aunque la calle esté llena (sin `409`). Guarda un evento `aparcado` si el coche no estaba ya en esa calle. | **Sí**                 | No         |
+| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin. Si es el dueño y el coche estaba ahí, guarda un evento `hueco_libre`. | **Sí**                 | No         |
+| `POST`   | `/:calleId/eventos`         | Aviso de un vecino: `{tipo:"huecos_vistos", valor:"ninguno"\|"pocos"\|"varios"}` o `{tipo:"habia_sitio"\|"no_habia_sitio"}`. `201` con el evento; `400` con otro tipo (incluidos `aparcado` y `hueco_libre`) o un `valor` no válido; `404` si la calle no existe; `429` `{errorMessage: "Ya has avisado hace poco en esta calle"}` si el mismo usuario envió el mismo tipo en esa calle en los últimos 10 min (no se guarda nada). | **Sí**                 | No         |
 
 ### Coches (`/api/car`)
 
@@ -101,6 +103,18 @@ A continuación se detallan los endpoints disponibles.
 
 Si la API recibe `numOcupados` o `numLibres`, los ignora. En calles antiguas sin `ocupadosExternos`, se usa como ajuste el `numOcupados` que tuvieran guardado.
 
+### Eventos
+
+Avisos de los vecinos, inmutables ([ADR 0004](docs/adr/0004-avisos-como-eventos.md), [datos](docs/features/aparcamiento/data.md)).
+
+-   `calle`: `ObjectId`, referencia a `Calles`, requerida.
+-   `tipo`: `String`, enum (`aparcado`, `hueco_libre`, `huecos_vistos`, `habia_sitio`, `no_habia_sitio`).
+-   `valor`: `String`, enum (`ninguno`, `pocos`, `varios`); obligatorio en `huecos_vistos` y prohibido en los demás.
+-   `usuario`: `ObjectId`, referencia a `User` (quien hace la petición).
+-   `fuente`: `String`, enum (`vecino`, `gorrilla`, `admin`, `estimacion`, `camara`), por defecto `vecino`.
+-   `fecha`: `Date`, por defecto el momento de la petición.
+-   Índice `{ calle: 1, fecha: -1 }`.
+
 ### Cars
 
 -   `modelo`: `String`, requerido.
@@ -122,8 +136,28 @@ Al crear o editar una calle o un coche (`POST`/`PATCH` de `/api/calle` y `/api/c
 | Coche sin `modelo` (o vacío)                          | `El modelo es obligatorio`                                                 |
 | Coche sin `matricula` (o vacía)                       | `La matrícula es obligatoria`                                              |
 | Otro campo con un tipo equivocado (p. ej. un objeto en `color`) | `Formato de datos no válido`                                       |
+| Aviso con otro `tipo` (`POST /api/calle/:calleId/eventos`) | `El tipo de evento debe ser huecos_vistos, habia_sitio o no_habia_sitio` |
+| `huecos_vistos` sin `valor`                           | `Indica cuántos huecos viste: ninguno, pocos o varios`                     |
+| `valor` desconocido o que no es texto                 | `El valor debe ser ninguno, pocos o varios`                                |
+| `valor` en `habia_sitio` / `no_habia_sitio`           | `Solo los eventos huecos_vistos llevan valor`                              |
 
 Si fallan varios campos a la vez, los mensajes van juntos separados por `. `.
+
+### Respuesta del mapa público (`GET /api/calle/publico`)
+
+```json
+[
+  {
+    "_id": "…",
+    "name": "Feria",
+    "positionMarker": [37.4, -5.98],
+    "disponibilidad": { "nivel": "1", "tipo": "hueco_avisado", "minutos": 4 },
+    "historico": { "categoria": "a_veces", "llegadas": 3 }
+  }
+]
+```
+
+`disponibilidad` es una de `{nivel:"1", tipo:"hueco_avisado", minutos}`, `{nivel:"1b", tipo:"huecos_vistos", valor, minutos}`, `{nivel:"2", tipo:"historico", categoria, llegadas}` o `{nivel:"3", tipo:"sin_datos"}`; `historico` es `{categoria, llegadas}` o `null`. Reglas y límites por usuario: [disponibilidad.md](docs/features/calles/disponibilidad.md). Qué datos son públicos: [clasificación de datos](docs/security/data-classification.md).
 
 En el registro (`POST /api/auth/signup`), un `username` o `email` ya usado responde `409` con `El nombre de usuario o el email ya están en uso.`, también si llegan dos registros iguales a la vez.
 
@@ -132,6 +166,20 @@ En el registro (`POST /api/auth/signup`), un `username` o `email` ya usado respo
 -   `isAuthenticated`: Verifica la validez del token JWT. Protege las rutas que requieren que un usuario esté autenticado.
 -   `isAdmin`: Comprueba si el usuario autenticado tiene el rol de `admin`. Se usa para proteger rutas de acceso restringido.
 ## Mantenimiento
+
+### Demo de la Macarena
+
+Usa una base nueva y exclusiva para la demo, nunca la del barrio. Con la réplica local en marcha, ejecuta desde el directorio del servidor:
+
+```bash
+export MONGODB_URI='mongodb://127.0.0.1:27017/macarena-demo?directConnection=true'
+npm run seed:demo
+npm run dev
+```
+
+El script requiere que el nombre de la base termine en `-demo`; si no, sale con código 1 antes de conectar. No lee `env/.env`. La API debe usar la misma URI de demo en esa terminal.
+
+Comprueba `GET /api/calle/publico`: verás Feria, Relator, San Luis, Parras, Castellar y Bustos Tavera con capacidades ficticias (no públicas). Los avisos sintéticos de Feria y Relator caducan en el mapa a los 15 minutos. No se crean cuentas. Ejecuta el script una sola vez por base: añade datos sin borrar los anteriores y repetirlo duplica las calles.
 
 ### Limpiar coches fantasma
 

@@ -31,7 +31,7 @@ Cada objetivo necesita una fuente (una decisión, un contrato, una persona). Los
 | Propiedad | Qué garantiza | Dónde |
 |---|---|---|
 | Atomicidad al aparcar, mover y borrar coches | Se aplica todo o nada; si chocan dos operaciones, `withTransaction` reintenta. Requiere MongoDB en réplica ([ADR 0001](../adr/0001-replica-set-y-transacciones.md)). | `routes/calle.routes.js` (`POST /:calleId/coches/:cocheId`), `routes/cars.routes.js` (`DELETE /:carId`) |
-| Nunca más coches que plazas | La condición de plaza libre va en la misma actualización (`findOneAndUpdate` con `$expr`), así que peticiones simultáneas no ocupan la última plaza dos veces. | `routes/calle.routes.js` (`POST /:calleId/coches/:cocheId`); probado en `tests/calle.test.mjs` ("four parallel parks on the last free space", "a move and a new park racing for the last space") |
+| Aparcar nunca se pierde | Desde el [ADR 0004](../adr/0004-avisos-como-eventos.md) ya no se garantiza "nunca más coches que plazas": aparcar se registra siempre y escribe su evento `aparcado` en la misma transacción. | `routes/calle.routes.js` (`POST /:calleId/coches/:cocheId`); probado en `tests/calle.test.mjs` ("four parallel parks on the last free space all succeed") y `tests/eventos.test.mjs` |
 | Ocupación coherente | `numOcupados` y `numLibres` se calculan al leer y no pueden contradecir a `coches` ([ADR 0002](../adr/0002-ocupacion-calculada-al-leer.md)). | `models/Calles.model.js` (virtuals) |
 | Sesión acotada | El token caduca a las **3 horas** (`expiresIn: "3h"`); no hay renovación. | `routes/auth.routes.js` (`POST /login`) |
 | Coste del hash de contraseñas | bcrypt con `genSalt(12)`. | `routes/auth.routes.js` (`POST /signup`) |

@@ -15,6 +15,10 @@ const carsSchema = new mongoose.Schema (
     type: mongoose.Schema.Types.ObjectId,
     ref: "User"
   },
+  aparcadoDesde: {
+    type: Date,
+    select: false
+  },
   // uso interno: cada aparcamiento lo incrementa dentro de su transacción para
   // que dos operaciones sobre el mismo coche choquen. No se envía al cliente.
   parkVersion: {

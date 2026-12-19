@@ -11,6 +11,7 @@ export const bcrypt = require("bcryptjs");
 export const User = require("../models/User.model");
 export const Calles = require("../models/Calles.model");
 export const Cars = require("../models/Cars.models");
+export const Eventos = require("../models/Eventos.model");
 
 export const api = () => request(app);
 
@@ -22,7 +23,7 @@ export const VALID_PASSWORD = "Password1";
  */
 export const connected = async () => {
   await mongoose.connection.asPromise();
-  await Promise.all([User.init(), Calles.init(), Cars.init()]);
+  await Promise.all([User.init(), Calles.init(), Cars.init(), Eventos.init()]);
 };
 
 /**

@@ -39,6 +39,11 @@ GET {{baseUrl}}/calle
 Authorization: Bearer {{token}}
 
 ###
+# @name getPublicMap
+# Mapa público (sin token): _id, name, positionMarker, disponibilidad e historico de cada calle
+GET {{baseUrl}}/calle/publico
+
+###
 # @name getStreetById
 @streetId = some-street-id
 GET {{baseUrl}}/calle/{{streetId}}
@@ -54,6 +59,30 @@ Authorization: Bearer {{token}}
   "name": "Calle Falsa 123",
   "numAparcamientos": 10,
   "positionMarker": [-3.703790, 40.416775]
+}
+
+###
+# @name reportHuecosVistos
+# Aviso de un vecino: huecos_vistos con valor ninguno | pocos | varios
+POST {{baseUrl}}/calle/{{streetId}}/eventos
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "tipo": "huecos_vistos",
+  "valor": "pocos"
+}
+
+###
+# @name reportHabiaSitio
+# También "no_habia_sitio". aparcado y hueco_libre se rechazan (400).
+# Repetir el mismo tipo en la misma calle antes de 10 min responde 429
+POST {{baseUrl}}/calle/{{streetId}}/eventos
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "tipo": "habia_sitio"
 }
 
 ### =================== CARS ROUTES ===================

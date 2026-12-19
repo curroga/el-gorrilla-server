@@ -37,7 +37,7 @@ No registradas.
 ## Consequences
 
 - **Good:** la ocupación no puede contradecir a los coches aparcados; aparcar, mover, liberar y borrar un coche actualizan la ocupación sin tocar contadores.
-- **Bad:** la comprobación de plaza libre al aparcar no puede usar los virtuals (no existen en la base de datos): repite la misma regla en una expresión de agregación (`$expr` con `$let ajuste` en `routes/calle.routes.js`, `POST /:calleId/coches/:cocheId`). Las dos copias de la regla deben cambiar juntas (comentario en `models/Calles.model.js`). Las calles antiguas conservan el campo `numOcupados` guardado.
+- **Bad:** la comprobación de plaza libre al aparcar no puede usar los virtuals (no existen en la base de datos): repite la misma regla en una expresión de agregación (`$expr` con `$let ajuste` en `routes/calle.routes.js`, `POST /:calleId/coches/:cocheId`). Las dos copias de la regla deben cambiar juntas (comentario en `models/Calles.model.js`). *Actualización: el [ADR 0004](0004-avisos-como-eventos.md) quita la comprobación al aparcar; la regla queda solo en el virtual.* Las calles antiguas conservan el campo `numOcupados` guardado.
 - **Follow-ups:** ninguno registrado.
 
 > Inferred: no se migraron los datos para no reescribir las calles existentes; el código solo dice "sin migrar los datos".
