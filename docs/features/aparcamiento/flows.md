@@ -48,9 +48,15 @@ sequenceDiagram
             T-->>R: 200 {message: "Coche añadido a la calle"}
         end
     end
-    R-->>U: status y body devueltos por la transacción
+    opt llegada nueva confirmada
+        R->>E: comprobar si hay avisos recientes de huecos en esa calle
+    end
+    R-->>U: status y body de la transacción; cabecera X-Preguntar-Huecos solo en 200
 ```
 
+- Solo el `200` de este POST autenticado incluye `X-Preguntar-Huecos`, expuesta por CORS en esa misma respuesta. El JSON sigue siendo `{"message":"Coche añadido a la calle"}` y la API pública no cambia.
+- `si` indica una llegada nueva sin eventos `hueco_libre` ni `huecos_vistos` en esa calle de hace estrictamente menos de 10 minutos. Un aviso de hace exactamente 10 minutos y el evento `aparcado` no cuentan. Se consultan los eventos con el índice de calle y fecha, no el nivel de disponibilidad público, que puede ocultar un aviso más reciente.
+- `no` indica que no se debe preguntar: hay un aviso reciente, el coche ya estaba en esa calle o falló la consulta. La consulta se hace tras confirmar la transacción, así que su fallo no deshace ni cambia la respuesta de aparcamiento. La cabecera no contiene datos personales; el límite de una encuesta diaria se aplica en el dispositivo.
 - No hay comprobación de plazas: se aparca aunque la cuenta diga que la calle está llena ([ADR 0004](../../adr/0004-avisos-como-eventos.md)).
 - Los `404` se devuelven desde dentro de la función de la transacción sin lanzar error, así que la transacción se confirma; como ninguna escritura de calle ni de evento ha ocurrido, nada cambia. Si la calle no existe, el `$inc` de `parkVersion` ya hecho sí se confirma (contador interno, no se envía al cliente).
 - Un `cocheId` mal formado provoca un `CastError` en `_id` y el manejador responde `404 {"errorMessage":"Recurso no encontrado"}` sin cambios (test "answers 404 for a malformed car id on park and changes nothing").
@@ -104,9 +110,9 @@ sequenceDiagram
     else
         R->>C: exists({_id: cocheId, owner: payload._id}) → esDueño
     end
-    alt no es el dueño y role distinto de admin
+    alt no es el dueño y (soloPropietario presente o role distinto de admin)
         R-->>U: 404 "Coche no encontrado" (no cambia nada)
-    else dueño, o admin
+    else dueño, o admin sin soloPropietario
         R->>K: transacción: findOneAndUpdate({_id: calleId}, $pull coches) (calle de antes)
         opt esDueño y el coche estaba en esa calle
             R->>E: create hueco_libre {calle, usuario: payload._id, fuente: vecino}
@@ -122,6 +128,8 @@ sequenceDiagram
 ```
 
 El `$pull` y el `hueco_libre` van en una transacción: o se aplican los dos o ninguno. Un admin que libera un coche ajeno (o un id fantasma) hace limpieza: no escribe evento. Responde `200` también si el coche no estaba en esa calle, y entonces tampoco escribe evento (hallazgo `F-APARC-1` en el [README](README.md#hallazgos)).
+
+La acción «Me voy» usa `?soloPropietario=1`: solo el dueño puede liberar el coche, aunque la sesión activa sea de un administrador. Si no es el dueño, la ruta devuelve el mismo `404 "Coche no encontrado"` sin quitar el coche ni escribir un evento. Cualquier aparición del parámetro, aunque esté repetido, vacío o con otro valor, activa la misma restricción: la ruta falla cerrada. Las llamadas sin ese parámetro conservan la limpieza de coches ajenos o fantasma por administradores.
 
 ## Avisos de vecinos (`POST /api/calle/:calleId/eventos`)
 

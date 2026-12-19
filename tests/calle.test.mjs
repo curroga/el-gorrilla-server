@@ -637,7 +637,11 @@ describe("park/move/delete races (S10)", () => {
     expect(after.status).toBe(200);
     expect(after.body).toEqual(before.body);
     const list = await api().get("/api/car").set("Authorization", auth);
-    expect(list.body).toEqual([before.body]);
+    expect(list.status).toBe(200);
+    const { aparcadoDesde } = list.body[0];
+    expect(aparcadoDesde).toEqual(expect.any(String));
+    expect(new Date(aparcadoDesde).toISOString()).toBe(aparcadoDesde);
+    expect(list.body).toEqual([{ ...before.body, aparcadoDesde }]);
     const street = await api().get(`/api/calle/${calle._id}`).set("Authorization", auth);
     expect(street.body.coches).toEqual([before.body]);
   });
