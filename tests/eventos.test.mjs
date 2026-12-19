@@ -20,28 +20,43 @@ const myCars = async (auth) => (await api().get("/api/car").set("Authorization",
 
 describe("aparcadoDesde (S9)", () => {
   it("keeps the arrival across edits, repeat parks and unrelated removals, resets on move and clears on departure", async () => {
-    const { user, auth } = await loginAs();
-    const car = await ownCar(user._id);
-    const a = await createCalle();
-    const b = await createCalle({ name: "Relator" });
-    const pathA = `/api/calle/${a._id}/coches/${car._id}`;
-    const pathB = `/api/calle/${b._id}/coches/${car._id}`;
-    await api().post(pathA).set("Authorization", auth).expect(200);
-    const [{ aparcadoDesde }] = await myCars(auth);
-    expect(aparcadoDesde).toBe((await storedEvents())[0].fecha.toISOString());
+    const arrivalTime = "2026-12-15T09:00:00.000Z";
+    const moveTime = "2026-12-15T09:01:00.000Z";
+    const fecha = Eventos.schema.path("fecha");
+    const originalDefault = fecha.defaultValue;
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(arrivalTime) });
+    try {
+      // The schema captured the real Date.now when helpers loaded the model.
+      fecha.default(() => Date.now());
+      const { user, auth } = await loginAs();
+      const car = await ownCar(user._id);
+      const a = await createCalle();
+      const b = await createCalle({ name: "Relator" });
+      const pathA = `/api/calle/${a._id}/coches/${car._id}`;
+      const pathB = `/api/calle/${b._id}/coches/${car._id}`;
+      await api().post(pathA).set("Authorization", auth).expect(200);
+      const [{ aparcadoDesde }] = await myCars(auth);
+      expect(aparcadoDesde).toBe((await storedEvents())[0].fecha.toISOString());
+      expect(aparcadoDesde).toBe(arrivalTime);
 
-    await api().patch(`/api/car/${car._id}`).set("Authorization", auth)
-      .send({ color: "azul", aparcadoDesde: "2000-01-01" }).expect(200);
-    await api().post(pathA).set("Authorization", auth).expect(200);
-    await api().delete(pathB).set("Authorization", auth).expect(200);
-    expect((await myCars(auth))[0]).toMatchObject({ color: "azul", aparcadoDesde });
+      vi.setSystemTime(new Date(moveTime));
+      await api().patch(`/api/car/${car._id}`).set("Authorization", auth)
+        .send({ color: "azul", aparcadoDesde: "2000-01-01" }).expect(200);
+      await api().post(pathA).set("Authorization", auth).expect(200);
+      await api().delete(pathB).set("Authorization", auth).expect(200);
+      expect((await myCars(auth))[0]).toMatchObject({ color: "azul", aparcadoDesde });
 
-    await api().post(pathB).set("Authorization", auth).expect(200);
-    const moved = (await myCars(auth))[0].aparcadoDesde;
-    expect(moved).toBe((await storedEvents())[1].fecha.toISOString());
-    expect(Date.parse(moved)).toBeGreaterThan(Date.parse(aparcadoDesde));
-    await api().delete(pathB).set("Authorization", auth).expect(200);
-    expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
+      await api().post(pathB).set("Authorization", auth).expect(200);
+      const moved = (await myCars(auth))[0].aparcadoDesde;
+      expect(moved).toBe((await storedEvents())[1].fecha.toISOString());
+      expect(moved).toBe(moveTime);
+      expect(Date.parse(moved)).toBeGreaterThan(Date.parse(aparcadoDesde));
+      await api().delete(pathB).set("Authorization", auth).expect(200);
+      expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
+    } finally {
+      vi.useRealTimers();
+      fecha.default(originalDefault);
+    }
   });
 
   it("does not infer legacy arrivals or expose another car's time; admin cleanup clears it", async () => {
