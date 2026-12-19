@@ -3,6 +3,9 @@ const mongoose = require("mongoose");
 const Calles = require("../models/Calles.model");
 const User = require("../models/User.model");
 const Cars = require("../models/Cars.models")
+const Eventos = require("../models/Eventos.model")
+const { TIPOS_DE_VECINO } = require("../models/Eventos.model")
+const { TIPO_EVENTO_VECINO_MSG } = require("../models/messages")
 const {isAuthenticated, isAdmin} = require("../middlewares/auth.middlewares.js");
 
 
@@ -152,56 +155,23 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
       return { status: 404, body: "Coche no encontrado" }
     }
 
-    // solo se aparca si el coche ya está en la calle o queda alguna plaza libre;
-    // la condición va en la misma operación para que dos peticiones a la vez
-    // no puedan ocupar la última plaza dos veces
+    // se aparca siempre, aunque la cuenta diga que la calle está llena: si el
+    // vecino dice que ha aparcado es que había sitio (ADR 0004). numAparcamientos
+    // queda solo como capacidad. Se lee la calle de antes del cambio para saber
+    // si el coche ya estaba en ella.
     const calle = await Calles.findOneAndUpdate(
-      {
-        _id: calleId,
-        $or: [
-          { coches: cocheId },
-          {
-            $expr: {
-              $lt: [
-                {
-                  $add: [
-                    { $size: { $ifNull: ["$coches", []] } },
-                    // ajuste del admin; en calles antiguas, el numOcupados guardado.
-                    // Solo cuenta un entero >= 0 (misma regla que el modelo).
-                    {
-                      $let: {
-                        vars: { ajuste: { $ifNull: ["$ocupadosExternos", { $ifNull: ["$numOcupados", 0] }] } },
-                        in: {
-                          $cond: [
-                            {
-                              $and: [
-                                { $isNumber: "$$ajuste" },
-                                { $gte: ["$$ajuste", 0] },
-                                { $eq: ["$$ajuste", { $trunc: "$$ajuste" }] }
-                              ]
-                            },
-                            "$$ajuste",
-                            0
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                },
-                { $ifNull: ["$numAparcamientos", 0] }
-              ]
-            }
-          }
-        ]
-      },
+      { _id: calleId },
       { $addToSet: { coches: cocheId } },
       { session }
     )
     if (!calle) {
-      if (await Calles.exists({ _id: calleId }).session(session)) {
-        return { status: 409, body: { errorMessage: "No hay plazas libres" } }
-      }
       return { status: 404, body: "Calle no encontrada" }
+    }
+
+    // volver a aparcar en la misma calle no es una llegada nueva: no se escribe evento
+    const yaEstaba = (calle.coches || []).some((id) => String(id) === String(cocheId))
+    if (!yaEstaba) {
+      await Eventos.create([{ calle: calleId, tipo: "aparcado", usuario: req.payload._id }], { session })
     }
 
     // si el coche estaba aparcado en otra calle, se mueve: se quita de las demás
@@ -227,21 +197,58 @@ router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, nex
     res.status(404).json("Coche no encontrado")
     return;
   }
-  if (req.payload.role !== "admin") {
-    const coche = await Cars.exists({ _id: cocheId, owner: req.payload._id })
-    if (!coche) {
-      res.status(404).json("Coche no encontrado")
-      return;
-    }
+  // solo el dueño avisa de un hueco libre; un admin quitando un coche ajeno es limpieza
+  const esDueño = Boolean(await Cars.exists({ _id: cocheId, owner: req.payload._id }))
+  if (!esDueño && req.payload.role !== "admin") {
+    res.status(404).json("Coche no encontrado")
+    return;
   }
 
-  const calle = await Calles.findByIdAndUpdate(calleId, { $pull: { coches: cocheId } })
+  // quitar el coche y escribir el hueco_libre van juntos: o se aplican los dos o ninguno
+  const calle = await mongoose.connection.transaction(async (session) => {
+    // la calle de antes del cambio dice si el coche estaba de verdad en ella
+    const antes = await Calles.findOneAndUpdate({ _id: calleId }, { $pull: { coches: cocheId } }, { session })
+    const estaba = antes && (antes.coches || []).some((id) => String(id) === String(cocheId))
+    if (estaba && esDueño) {
+      await Eventos.create([{ calle: calleId, tipo: "hueco_libre", usuario: req.payload._id }], { session })
+    }
+    return antes
+  })
   if (!calle) {
     res.status(404).json("Calle no encontrada")
     return;
   }
 
   res.status(200).json({ message: "Coche quitado de la calle" })
+})
+
+// POST "/api/calle/:calleId/eventos" => un vecino cuenta lo que vio en la calle
+// (huecos_vistos con valor, habia_sitio, no_habia_sitio). aparcado y hueco_libre
+// no se aceptan aquí: solo los escriben las rutas de aparcar y liberar.
+router.post("/:calleId/eventos", isAuthenticated, async (req, res, next) => {
+  const { calleId } = req.params
+  const { tipo, valor } = req.body ?? {}
+
+  // un id mal formado lanza CastError → 404 en el manejador de errores
+  if (!(await Calles.exists({ _id: calleId }))) {
+    res.status(404).json("Calle no encontrada")
+    return;
+  }
+
+  if (!TIPOS_DE_VECINO.includes(tipo)) {
+    res.status(400).json({ errorMessage: TIPO_EVENTO_VECINO_MSG })
+    return;
+  }
+
+  // usuario, fuente y fecha los pone el servidor; los del cliente se ignoran.
+  // Un valor que no cumple el modelo responde 400 (ValidationError).
+  const evento = await Eventos.create({ calle: calleId, tipo, valor, usuario: req.payload._id, fuente: "vecino" })
+
+  // se devuelve el evento sin el usuario
+  const { _id, calle, fuente, fecha } = evento
+  const body = { _id, calle, tipo: evento.tipo, fuente, fecha }
+  if (evento.valor !== undefined) body.valor = evento.valor
+  res.status(201).json(body)
 })
 
 module.exports = router

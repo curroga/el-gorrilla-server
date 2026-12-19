@@ -15,6 +15,7 @@ status: current
 erDiagram
     CALLES |o--o{ CARS : "coches (aparcados)"
     USER }o--o{ CALLES : "favoritos"
+    CALLES ||--o{ EVENTOS : "calle"
     CALLES {
         ObjectId _id PK
         string name "obligatorio"
@@ -27,14 +28,14 @@ erDiagram
     }
 ```
 
-Colección MongoDB: `calles` (modelo `Calles`, `models/Calles.model.js`). `USER` se describe en [auth/data.md](../auth/data.md) y `CARS` en [coches/data.md](../coches/data.md). El esquema usa `id: false` (no hay virtual `id`, solo `_id`) y no tiene `timestamps`.
+Colección MongoDB: `calles` (modelo `Calles`, `models/Calles.model.js`). `USER` se describe en [auth/data.md](../auth/data.md), `CARS` en [coches/data.md](../coches/data.md) y `EVENTOS` (avisos de vecinos de cada calle) en [aparcamiento/data.md](../aparcamiento/data.md). El esquema usa `id: false` (no hay virtual `id`, solo `_id`) y no tiene `timestamps`.
 
 ## Diccionario de datos
 
 | Entidad.campo | Tipo | Significado | Valores válidos | Unidades | Escrito por |
 |---|---|---|---|---|---|
 | `Calles.name` | String | Nombre de la calle | Obligatorio: "El nombre de la calle es obligatorio" | — | Admin: `POST /`, `PATCH /:calleId` |
-| `Calles.numAparcamientos` | Number | Capacidad total de la calle | Obligatorio; entero `>= 0`; acepta texto numérico de un formulario (test "POST accepts 0 spaces and a numeric string from a form"); error: `NUM_APARCAMIENTOS_MSG` | plazas | Admin: `POST /`, `PATCH /:calleId` (`runValidators: true`) |
+| `Calles.numAparcamientos` | Number | Capacidad total de la calle; solo se muestra, aparcar no la comprueba ([ADR 0004](../../adr/0004-avisos-como-eventos.md)) | Obligatorio; entero `>= 0`; acepta texto numérico de un formulario (test "POST accepts 0 spaces and a numeric string from a form"); error: `NUM_APARCAMIENTOS_MSG` | plazas | Admin: `POST /`, `PATCH /:calleId` (`runValidators: true`) |
 | `Calles.ocupadosExternos` | Number | [Ajuste del admin](../../glossary.md): plazas ocupadas por coches que no usan la app | Opcional; entero `>= 0` (`min: 0` en el modelo y validación propia en la ruta) | plazas | Admin: solo `PATCH /:calleId`. Al leer calles antiguas, el hook `pre("init")` lo rellena con el `numOcupados` guardado |
 | `Calles.coches` | [ObjectId → `Cars`] | Coches de la app aparcados en la calle | Ids de coches; sin duplicados nuevos (`$addToSet`) | — | [Aparcamiento](../aparcamiento/README.md): `POST`/`DELETE /:calleId/coches/:cocheId`; `DELETE /api/car/:carId`; `scripts/clean-phantom-cars.js` |
 | `Calles.positionMarker` | [Number] | Posición de la calle en el mapa | `[latitud, longitud]` según el cliente (ver [glosario](../../glossary.md)); el servidor no valida longitud ni orden | grados (inferido del uso en el mapa) | Admin: `POST /`, `PATCH /:calleId` |
@@ -50,9 +51,9 @@ Documentos creados antes de que la ocupación se calculara pueden tener `numOcup
 
 | Campo guardado | Efecto actual | Código |
 |---|---|---|
-| `numOcupados` | Si no hay `ocupadosExternos` y es entero `>= 0`, se usa como `ocupadosExternos` al leer y al comprobar plazas al aparcar | `models/Calles.model.js:pre("init")`; `routes/calle.routes.js:POST /:calleId/coches/:cocheId` (`$ifNull`) |
+| `numOcupados` | Si no hay `ocupadosExternos` y es entero `>= 0`, se usa como `ocupadosExternos` al leer | `models/Calles.model.js:pre("init")` |
 | `numLibres` | Se ignora: el virtual lo oculta | `models/Calles.model.js:virtual numLibres` |
-| sin `coches` | Cuenta como lista vacía | `virtual numOcupados` (`this.coches \|\| []`); `$ifNull: ["$coches", []]` al aparcar |
+| sin `coches` | Cuenta como lista vacía; aparcar crea la lista | `virtual numOcupados` (`this.coches \|\| []`); `$addToSet` al aparcar (test "parks on a legacy street stored without a coches field") |
 
 No hay migración de datos: la conversión ocurre al leer. Decisión: [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md).
 

@@ -25,6 +25,7 @@ Clases: público · interno · personal (PII) · restringido (credenciales). Las
 | `username` | personal | `users.username`; payload del token | El propio usuario | TBD / TBD | TBD (owner: curroga) |
 | Matrícula, modelo, color del coche | personal | `cars` | Dueño (`/api/car`). **Además, cualquier usuario autenticado**: `GET /api/calle` y `GET /api/calle/:calleId` devuelven los coches aparcados completos (`populate("coches")`, `routes/calle.routes.js`), con `matricula` y `owner` | TBD / TBD | TBD (owner: curroga) |
 | Dónde está aparcado un coche | personal | `calles.coches` | Cualquier usuario autenticado (mismas rutas) | TBD / TBD | Hasta liberar o borrar el coche |
+| Eventos (`eventos`: calle, tipo, usuario, fecha) | personal | `eventos` ([aparcamiento/data.md](../features/aparcamiento/data.md)); historial de dónde y cuándo aparca o avisa cada usuario | Nadie por ahora: `POST /api/calle/:calleId/eventos` devuelve el evento creado sin `usuario` y ninguna ruta los lista | TBD / TBD | TBD (owner: curroga) |
 | `owner` del coche (id de usuario) | interno | `cars.owner` | Cualquier usuario autenticado, vía coches aparcados | TBD / TBD | — |
 | Favoritos | personal | `users.favoritos` | El propio usuario (`GET /api/calle/favoritos`) | TBD / TBD | TBD (owner: curroga) |
 | `role` | interno | `users.role`; payload del token | El propio usuario | TBD / TBD | — |

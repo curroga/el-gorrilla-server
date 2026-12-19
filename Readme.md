@@ -62,8 +62,9 @@ A continuación se detallan los endpoints disponibles.
 | `GET`    | `/favoritos`                | Obtiene las calles favoritas del usuario.  | **Sí**                 | No         |
 | `POST`   | `/favoritos/:calleId`       | Añade una calle a favoritos (400 si el id no es válido). | **Sí**                 | No         |
 | `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos (400 si el id no es válido). | **Sí**                 | No         |
-| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. | **Sí**                 | No         |
-| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin.     | **Sí**                 | No         |
+| `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. No se bloquea aunque la calle esté llena (sin `409`). Guarda un evento `aparcado` si el coche no estaba ya en esa calle. | **Sí**                 | No         |
+| `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin. Si es el dueño y el coche estaba ahí, guarda un evento `hueco_libre`. | **Sí**                 | No         |
+| `POST`   | `/:calleId/eventos`         | Aviso de un vecino: `{tipo:"huecos_vistos", valor:"ninguno"\|"pocos"\|"varios"}` o `{tipo:"habia_sitio"\|"no_habia_sitio"}`. `201` con el evento; `400` con otro tipo (incluidos `aparcado` y `hueco_libre`) o un `valor` no válido; `404` si la calle no existe. | **Sí**                 | No         |
 
 ### Coches (`/api/car`)
 
@@ -101,6 +102,18 @@ A continuación se detallan los endpoints disponibles.
 
 Si la API recibe `numOcupados` o `numLibres`, los ignora. En calles antiguas sin `ocupadosExternos`, se usa como ajuste el `numOcupados` que tuvieran guardado.
 
+### Eventos
+
+Avisos de los vecinos, inmutables ([ADR 0004](docs/adr/0004-avisos-como-eventos.md), [datos](docs/features/aparcamiento/data.md)).
+
+-   `calle`: `ObjectId`, referencia a `Calles`, requerida.
+-   `tipo`: `String`, enum (`aparcado`, `hueco_libre`, `huecos_vistos`, `habia_sitio`, `no_habia_sitio`).
+-   `valor`: `String`, enum (`ninguno`, `pocos`, `varios`); obligatorio en `huecos_vistos` y prohibido en los demás.
+-   `usuario`: `ObjectId`, referencia a `User` (quien hace la petición).
+-   `fuente`: `String`, enum (`vecino`, `gorrilla`, `admin`, `estimacion`, `camara`), por defecto `vecino`.
+-   `fecha`: `Date`, por defecto el momento de la petición.
+-   Índice `{ calle: 1, fecha: -1 }`.
+
 ### Cars
 
 -   `modelo`: `String`, requerido.
@@ -122,6 +135,10 @@ Al crear o editar una calle o un coche (`POST`/`PATCH` de `/api/calle` y `/api/c
 | Coche sin `modelo` (o vacío)                          | `El modelo es obligatorio`                                                 |
 | Coche sin `matricula` (o vacía)                       | `La matrícula es obligatoria`                                              |
 | Otro campo con un tipo equivocado (p. ej. un objeto en `color`) | `Formato de datos no válido`                                       |
+| Aviso con otro `tipo` (`POST /api/calle/:calleId/eventos`) | `El tipo de evento debe ser huecos_vistos, habia_sitio o no_habia_sitio` |
+| `huecos_vistos` sin `valor`                           | `Indica cuántos huecos viste: ninguno, pocos o varios`                     |
+| `valor` desconocido o que no es texto                 | `El valor debe ser ninguno, pocos o varios`                                |
+| `valor` en `habia_sitio` / `no_habia_sitio`           | `Solo los eventos huecos_vistos llevan valor`                              |
 
 Si fallan varios campos a la vez, los mensajes van juntos separados por `. `.
 

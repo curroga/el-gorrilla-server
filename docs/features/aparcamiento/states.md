@@ -22,11 +22,12 @@ Invariante que buscan las transacciones: un coche existente está como mucho en 
 ```mermaid
 stateDiagram-v2
     [*] --> NoAparcado: POST /api/car
-    NoAparcado --> Aparcado: aparcar [dueño y plaza libre]
-    NoAparcado --> NoAparcado: aparcar [calle llena 409 o calle inexistente 404]
-    Aparcado --> Aparcado: mover a otra calle [dueño y plaza libre en la nueva]
+    NoAparcado --> Aparcado: aparcar [dueño] / evento aparcado
+    NoAparcado --> NoAparcado: aparcar [calle inexistente 404]
+    Aparcado --> Aparcado: mover a otra calle [dueño] / evento aparcado en la nueva
     Aparcado --> Aparcado: aparcar en la misma calle [sin cambios]
-    Aparcado --> NoAparcado: liberar [dueño o admin]
+    Aparcado --> NoAparcado: liberar [dueño] / evento hueco_libre
+    Aparcado --> NoAparcado: liberar [admin, coche ajeno] (limpieza, sin evento)
     Aparcado --> NoAparcado: admin borra la calle
     NoAparcado --> [*]: DELETE /api/car [dueño]
     Aparcado --> [*]: DELETE /api/car [dueño, lo saca de las calles]
@@ -35,10 +36,10 @@ stateDiagram-v2
 | Desde | Hasta | Disparador | Guarda | Código |
 |---|---|---|---|---|
 | — | NoAparcado | Crear coche | Usuario autenticado | `routes/cars.routes.js:POST /` |
-| NoAparcado | Aparcado | `POST /api/calle/:calleId/coches/:cocheId` | Coche con `owner = req.payload._id`; calle existe; `coches.length + ajuste < numAparcamientos` | `routes/calle.routes.js:POST /:calleId/coches/:cocheId` (`findOneAndUpdate` de `Cars` y de `Calles`) |
-| Aparcado (calle A) | Aparcado (calle B) | La misma ruta con otra calle | Igual que aparcar en B; después `updateMany` con `$pull` en las demás calles, en la misma transacción | mismo handler |
-| Aparcado | Aparcado (sin cambios) | La misma ruta con la calle actual | `{ coches: cocheId }` en el `$or` | mismo handler |
-| Aparcado | NoAparcado | `DELETE /api/calle/:calleId/coches/:cocheId` | Id válido; dueño o `role` admin en el token; calle existe | `routes/calle.routes.js:DELETE /:calleId/coches/:cocheId` |
+| NoAparcado | Aparcado | `POST /api/calle/:calleId/coches/:cocheId` | Coche con `owner = req.payload._id`; calle existe (sin comprobar plazas, [ADR 0004](../../adr/0004-avisos-como-eventos.md)). Escribe `aparcado` | `routes/calle.routes.js:POST /:calleId/coches/:cocheId` (`findOneAndUpdate` de `Cars` y de `Calles`, `Eventos.create`) |
+| Aparcado (calle A) | Aparcado (calle B) | La misma ruta con otra calle | Igual que aparcar en B (escribe `aparcado` en B); después `updateMany` con `$pull` en las demás calles, en la misma transacción | mismo handler |
+| Aparcado | Aparcado (sin cambios) | La misma ruta con la calle actual | El coche ya estaba en la calle de antes del `$addToSet`: sin evento | mismo handler |
+| Aparcado | NoAparcado | `DELETE /api/calle/:calleId/coches/:cocheId` | Id válido; dueño o `role` admin en el token; calle existe. Escribe `hueco_libre` solo si es el dueño | `routes/calle.routes.js:DELETE /:calleId/coches/:cocheId` |
 | Aparcado | NoAparcado | Admin borra la calle | `isAdmin` | `routes/calle.routes.js:DELETE /:calleId` |
 | NoAparcado / Aparcado | fin | `DELETE /api/car/:carId` | Dueño; transacción que borra el coche y hace `$pull` en todas las calles | `routes/cars.routes.js:DELETE /:carId` |
 
@@ -68,5 +69,5 @@ stateDiagram-v2
 
 - Con el código actual, un coche no puede pasar a Fantasma por la API: el borrado lo saca de las calles en la misma transacción. Solo quedan los fantasmas antiguos o los que cree una edición manual de la base de datos.
 - Un fantasma con formato inválido (p. ej. `"abc"`) solo se puede quitar con el script: la ruta de liberar responde `404` a ids mal formados, también para el admin (test "answers 404 for malformed ids on unpark, for users and admins, and changes nothing").
-- Mientras exista, un fantasma ocupa plaza: cuenta en `numOcupados` y en la condición de plaza libre al aparcar.
+- Mientras exista, un fantasma ocupa plaza en la cuenta (`numOcupados`); ya no impide aparcar.
 - `Aparcado --> NoAparcado` por borrar la calle no deja rastro ni avisa al dueño (ver `F-CALLES-7` en [calles](../calles/README.md#hallazgos)).

@@ -6,6 +6,7 @@ sources:
   - routes/cars.routes.js
   - models/Cars.models.js
   - models/Calles.model.js
+  - models/Eventos.model.js
   - scripts/clean-phantom-cars.js
   - error-handling/index.js
 verified: 5b04d6c
@@ -28,18 +29,20 @@ sequenceDiagram
     participant T as Transacción
     participant C as MongoDB cars
     participant K as MongoDB calles
+    participant E as MongoDB eventos
     U->>R: POST /api/calle/:calleId/coches/:cocheId
     R->>T: transaction(session)
     T->>C: findOneAndUpdate({_id: cocheId, owner: payload._id}, $inc parkVersion)
     alt coche inexistente o ajeno
         T-->>R: 404 "Coche no encontrado"
     else coche bloqueado
-        T->>K: findOneAndUpdate({_id: calleId, $or: [ya aparcado, $expr plaza libre]}, $addToSet coches)
-        alt sin coincidencia y la calle existe
-            T-->>R: 409 {errorMessage: "No hay plazas libres"}
-        else sin coincidencia y la calle no existe
+        T->>K: findOneAndUpdate({_id: calleId}, $addToSet coches) (devuelve la calle de antes)
+        alt la calle no existe
             T-->>R: 404 "Calle no encontrada"
         else calle actualizada
+            opt el coche no estaba ya en esta calle
+                T->>E: create aparcado {calle, usuario: payload._id, fuente: vecino}
+            end
             T->>K: updateMany({_id distinto de calleId, coches: cocheId}, $pull coches)
             T->>T: commit
             T-->>R: 200 {message: "Coche añadido a la calle"}
@@ -48,9 +51,10 @@ sequenceDiagram
     R-->>U: status y body devueltos por la transacción
 ```
 
-- Los resultados `404` y `409` se devuelven desde dentro de la función de la transacción sin lanzar error, así que la transacción se confirma; como ninguna escritura de calle ha ocurrido, la ocupación no cambia. Si la calle está llena o no existe, el `$inc` de `parkVersion` ya hecho sí se confirma (contador interno, no se envía al cliente).
+- No hay comprobación de plazas: se aparca aunque la cuenta diga que la calle está llena ([ADR 0004](../../adr/0004-avisos-como-eventos.md)).
+- Los `404` se devuelven desde dentro de la función de la transacción sin lanzar error, así que la transacción se confirma; como ninguna escritura de calle ni de evento ha ocurrido, nada cambia. Si la calle no existe, el `$inc` de `parkVersion` ya hecho sí se confirma (contador interno, no se envía al cliente).
 - Un `cocheId` mal formado provoca un `CastError` en `_id` y el manejador responde `404 {"errorMessage":"Recurso no encontrado"}` sin cambios (test "answers 404 for a malformed car id on park and changes nothing").
-- Un fallo de escritura al mover (p. ej. el `$pull` en la calle anterior) aborta toda la transacción: `500 {"message":"Internal server error. Check the server console"}` y el coche sigue en la calle original.
+- Un fallo de escritura al mover (p. ej. el `$pull` en la calle anterior) aborta toda la transacción: `500 {"message":"Internal server error. Check the server console"}`, el coche sigue en la calle original y no queda ningún evento (test "a failed write while moving rolls the event back with the move").
 
 ## Reintentos por conflicto de escritura
 
@@ -80,32 +84,9 @@ sequenceDiagram
 - Resultado probado: el coche queda en una sola calle (test "two simultaneous parks or moves of the same car leave it on exactly one street") y nunca queda el id de un coche borrado en una calle (tests "deleting a car while it is being parked/moved never leaves its id on a street").
 - Política de reintentos: la del driver (`node_modules/mongodb/lib/sessions.js:ClientSession.withTransaction`), que reintenta mientras el error sea `TransientTransactionError` o `UnknownTransactionCommitResult` y no se supere su `MAX_TIMEOUT` (120000 ms en la versión instalada). Después el error llega al manejador central como `500`. La API no configura estos valores.
 
-## Carrera por la última plaza
+## Aparcamientos simultáneos en la misma calle
 
-La condición de plaza libre va en el filtro del mismo `findOneAndUpdate` que añade el coche, así que dos peticiones no pueden ocupar la misma plaza.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U1 as Usuario 1
-    actor U2 as Usuario 2
-    participant API
-    participant K as MongoDB calles
-    par
-        U1->>API: aparcar coche A en calle con 1 plaza libre
-    and
-        U2->>API: aparcar coche B en la misma calle
-    end
-    API->>K: findOneAndUpdate con $expr (A)
-    K-->>API: calle actualizada
-    API->>K: findOneAndUpdate con $expr (B)
-    K-->>API: null (ya no hay plaza, también tras un conflicto y reintento)
-    API->>K: Calles.exists(calleId)
-    API-->>U1: 200 {message: "Coche añadido a la calle"}
-    API-->>U2: 409 {errorMessage: "No hay plazas libres"}
-```
-
-Probado con cuatro aparcamientos simultáneos en la última plaza (`[200, 409, 409, 409]`) y con un movimiento compitiendo con un coche nuevo (test "a move and a new park racing for the last space never exceed capacity").
+Desde el [ADR 0004](../../adr/0004-avisos-como-eventos.md) no hay "última plaza" que disputar: varios aparcamientos a la vez en la misma calle se aplican todos (choques de escritura en la calle se resuelven con los reintentos de `withTransaction`). Probado con cuatro aparcamientos simultáneos en una calle con una plaza libre según la cuenta (`[200, 200, 200, 200]`, test "four parallel parks on the last free space all succeed (S4 fase 1)") y con un movimiento compitiendo con un coche nuevo (test "a move and a new park racing for the last space both succeed (S4 fase 1)"). La calle puede quedar con `numOcupados > numAparcamientos`; ver [estados de calles](../calles/states.md).
 
 ## Liberar un coche (`DELETE /api/calle/:calleId/coches/:cocheId`)
 
@@ -116,15 +97,20 @@ sequenceDiagram
     participant R as calle.routes.js DELETE
     participant C as MongoDB cars
     participant K as MongoDB calles
+    participant E as MongoDB eventos
     U->>R: DELETE /api/calle/:calleId/coches/:cocheId
     alt cocheId no es un ObjectId válido
         R-->>U: 404 "Coche no encontrado" (no cambia nada)
-    else role distinto de admin y el coche no es suyo o no existe
-        R->>C: exists({_id: cocheId, owner: payload._id})
-        C-->>R: null
+    else
+        R->>C: exists({_id: cocheId, owner: payload._id}) → esDueño
+    end
+    alt no es el dueño y role distinto de admin
         R-->>U: 404 "Coche no encontrado" (no cambia nada)
-    else admin, o el coche es suyo
-        R->>K: findByIdAndUpdate(calleId, $pull coches)
+    else dueño, o admin
+        R->>K: transacción: findOneAndUpdate({_id: calleId}, $pull coches) (calle de antes)
+        opt esDueño y el coche estaba en esa calle
+            R->>E: create hueco_libre {calle, usuario: payload._id, fuente: vecino}
+        end
         alt calleId mal formado
             R-->>U: 404 {errorMessage: "Recurso no encontrado"}
         else calle inexistente
@@ -135,7 +121,38 @@ sequenceDiagram
     end
 ```
 
-Sin transacción: una sola escritura atómica sobre la calle. Responde `200` también si el coche no estaba en esa calle (hallazgo `F-APARC-1` en el [README](README.md#hallazgos)).
+El `$pull` y el `hueco_libre` van en una transacción: o se aplican los dos o ninguno. Un admin que libera un coche ajeno (o un id fantasma) hace limpieza: no escribe evento. Responde `200` también si el coche no estaba en esa calle, y entonces tampoco escribe evento (hallazgo `F-APARC-1` en el [README](README.md#hallazgos)).
+
+## Avisos de vecinos (`POST /api/calle/:calleId/eventos`)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Usuario
+    participant R as calle.routes.js POST eventos
+    participant K as MongoDB calles
+    participant E as MongoDB eventos
+    U->>R: POST {tipo, valor?}
+    R->>K: exists({_id: calleId})
+    alt calleId mal formado
+        R-->>U: 404 {errorMessage: "Recurso no encontrado"}
+    else la calle no existe
+        R-->>U: 404 "Calle no encontrada"
+    else tipo no es huecos_vistos, habia_sitio ni no_habia_sitio
+        R-->>U: 400 {errorMessage: "El tipo de evento debe ser huecos_vistos, habia_sitio o no_habia_sitio"}
+    else
+        R->>E: create {calle, tipo, valor, usuario: payload._id, fuente: vecino}
+        alt valor no válido (ValidationError)
+            R-->>U: 400 {errorMessage: mensaje del modelo}
+        else
+            R-->>U: 201 {_id, calle, tipo, valor?, fuente, fecha}
+        end
+    end
+```
+
+- Sin token, `isAuthenticated` responde `401` antes de leer nada.
+- `usuario`, `fuente`, `fecha` y `calle` del cuerpo se ignoran (test "ignores usuario, fuente, fecha and calle sent by the client"). La respuesta no incluye `usuario`.
+- Mensajes de validación: [data.md](data.md#validación-400).
 
 ## Limpieza de coches fantasma (`scripts/clean-phantom-cars.js`)
 

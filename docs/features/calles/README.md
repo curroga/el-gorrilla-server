@@ -71,12 +71,12 @@ flowchart TB
 - Calles antiguas: si un documento no tiene `ocupadosExternos` pero sí un `numOcupados` guardado entero `>= 0`, el hook `pre("init")` lo usa como `ocupadosExternos` al leer, sin migrar los datos (test "uses a legacy stored numOcupados as the admin adjustment and ignores stored numLibres").
 - `PATCH` ignora `numOcupados` y `numLibres` del cliente (test "ignores numOcupados and numLibres sent by the client"). Un `ocupadosExternos: 0` explícito anula el `numOcupados` antiguo.
 
-La comprobación de plaza libre al aparcar repite esta regla dentro de la consulta a MongoDB; ver [aparcamiento](../aparcamiento/README.md). Decisión de calcular al leer: [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md).
+La cuenta solo se muestra: aparcar ya no la comprueba ([ADR 0004](../../adr/0004-avisos-como-eventos.md)), así que `numAparcamientos` es la capacidad de la calle y `numOcupados` puede superarla; ver [aparcamiento](../aparcamiento/README.md). Decisión de calcular al leer: [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md).
 
 ## Depende de / lo usan
 
 - Usa: [autenticación](../auth/README.md) (`isAuthenticated`, `isAdmin`, `req.payload._id`), MongoDB (colecciones `calles`, `users`, `cars` por el `populate`).
-- Lo usan: [aparcamiento](../aparcamiento/README.md) (escribe `Calles.coches`), [coches](../coches/README.md) (al borrar un coche lo saca de `Calles.coches`), el script de limpieza de coches fantasma.
+- Lo usan: [aparcamiento](../aparcamiento/README.md) (escribe `Calles.coches` y los eventos de cada calle, colección `eventos`, [datos](../aparcamiento/data.md)), [coches](../coches/README.md) (al borrar un coche lo saca de `Calles.coches`), el script de limpieza de coches fantasma.
 
 ## Documentos de esta funcionalidad
 
@@ -88,11 +88,11 @@ La comprobación de plaza libre al aparcar repite esta regla dentro de la consul
 
 - `F-CALLES-1`: borrar una calle (`DELETE /:calleId`) no quita su id de `User.favoritos`. `GET /favoritos` no la devuelve (el `$in` no encuentra nada), pero el id queda guardado en el usuario.
 - `F-CALLES-2`: `POST /favoritos/:calleId` no comprueba que la calle exista: un ObjectId válido de una calle inexistente se guarda en `favoritos` con `200`.
-- `F-CALLES-3`: el admin puede dejar `numAparcamientos` por debajo de `numOcupados` (o subir `ocupadosExternos`) sin aviso. El JSON mostrará `numOcupados > numAparcamientos` y `numLibres = 0`. Ver [estados](states.md).
+- `F-CALLES-3`: el admin puede dejar `numAparcamientos` por debajo de `numOcupados` (o subir `ocupadosExternos`) sin aviso, y desde el [ADR 0004](../../adr/0004-avisos-como-eventos.md) también aparcar en una calle llena. El JSON mostrará `numOcupados > numAparcamientos` y `numLibres = 0`. Ver [estados](states.md).
 - `F-CALLES-4`: `GET /` y `GET /:calleId` hacen `populate("coches")` y devuelven los coches de **todos** los usuarios (`modelo`, `matricula`, `color`, `owner`), mientras que `GET /api/car/:carId` solo enseña un coche a su dueño (`routes/cars.routes.js`). Revisar si es intencionado.
 - `F-CALLES-5`: `POST /` no acepta `ocupadosExternos`: solo se puede fijar después con `PATCH`.
 - `F-CALLES-6`: `GET /favoritos` hace `populate("favoritos")` y luego vuelve a consultar las calles con `$in`; el `populate` no se usa. Con un usuario borrado y un token aún válido responde `500` (test fijado "GET favoritos with a valid token for a deleted user answers the generic 500").
-- `F-CALLES-7`: borrar una calle con coches aparcados los deja sin calle sin avisar a sus dueños.
+- `F-CALLES-7`: borrar una calle con coches aparcados los deja sin calle sin avisar a sus dueños. Sus eventos se quedan en `eventos` apuntando a una calle que ya no existe.
 
 ## Open questions
 
@@ -103,4 +103,4 @@ La comprobación de plaza libre al aparcar repite esta regla dentro de la consul
 
 ## Ver también
 
-[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [Glosario](../../glossary.md) · [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md)
+[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [Glosario](../../glossary.md) · [ADR 0002](../../adr/0002-ocupacion-calculada-al-leer.md) · [ADR 0004](../../adr/0004-avisos-como-eventos.md)

@@ -31,7 +31,7 @@ status: current
 
 Usamos transacciones de MongoDB (`mongoose.connection.transaction`) para:
 
-- **Aparcar y mover** (`routes/calle.routes.js`, `POST /:calleId/coches/:cocheId`): en una transacción se incrementa `parkVersion` del coche propio, se añade a la calle destino solo si ya está en ella o queda plaza libre (condición dentro del mismo `findOneAndUpdate`), y se quita de las demás calles.
+- **Aparcar y mover** (`routes/calle.routes.js`, `POST /:calleId/coches/:cocheId`): en una transacción se incrementa `parkVersion` del coche propio, se añade a la calle destino solo si ya está en ella o queda plaza libre (condición dentro del mismo `findOneAndUpdate`), y se quita de las demás calles. *Actualización: el [ADR 0004](0004-avisos-como-eventos.md) quita la condición de plaza libre y añade el evento `aparcado` a la misma transacción; liberar también va en transacción.*
 - **Borrar un coche** (`routes/cars.routes.js`, `DELETE /:carId`): en una transacción se borra el coche del dueño y se saca de todas las calles.
 
 Escribir `parkVersion` (`models/Cars.models.js:carsSchema.parkVersion`, `select: false`) hace que dos operaciones sobre el mismo coche choquen y se serialicen. Por eso MongoDB tiene que ser una réplica en todos los entornos: en local, una réplica de un nodo `rs0` (`docker-compose.yml`); en tests, `MongoMemoryReplSet` de un nodo (`tests/setup.mjs`).
