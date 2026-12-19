@@ -5,6 +5,8 @@ sources:
   - services/disponibilidad.js
   - tests/disponibilidad.test.mjs
   - models/Eventos.model.js
+  - routes/calle.routes.js
+  - tests/publico.test.mjs
 verified: pendiente (rama feat/fase-1-avisos)
 status: current
 ---
@@ -23,9 +25,18 @@ const { calcularDisponibilidad, CONFIG } = require("./services/disponibilidad")
 const { disponibilidad, historico } = calcularDisponibilidad(eventos, new Date())
 ```
 
-- `eventos`: objetos `{tipo, valor, fecha}` de la calle, en cualquier orden. `fecha` puede ser `Date`, texto ISO o milisegundos. Se ignoran los eventos con fecha inválida o **futura** (posterior a `ahora`).
+- `eventos`: objetos `{tipo, valor, usuario, fecha}` de la calle, en cualquier orden. `fecha` puede ser `Date`, texto ISO o milisegundos (tests `fecha formats (advisory R3-001)`). Se ignoran los eventos con fecha inválida o **futura** (posterior a `ahora`). `usuario` (ObjectId o texto, se compara como texto) es opcional y activa los [límites por usuario](#límites-por-usuario-s14).
 - `ahora`: `Date` o milisegundos.
 - `config` (opcional): sustituye solo las constantes que se pasen; el resto sale de `CONFIG`.
+- `inicioVentanaEventos(ahora, config?)`: `ahora − semanasHistorico` semanas. Los eventos con `fecha` anterior o igual no influyen en el cálculo, así que quien lee de la base de datos puede limitarse a `fecha > inicioVentanaEventos(ahora)`.
+
+## Endpoint público (`GET /api/calle/publico`, S7)
+
+Sin login. Devuelve `[{_id, name, positionMarker, disponibilidad, historico}]` para cada calle y nada más (tests de `tests/publico.test.mjs` comprueban el conjunto exacto de claves con y sin token, y con un token falso). Por petición (`routes/calle.routes.js`):
+
+1. Una consulta de calles con `lean()` y proyección `{name, positionMarker}` (sin coches ni virtuales).
+2. **Una sola** consulta de eventos para todas las calles: `{calle: {$in: ids de las calles}, fecha: {$gt: inicioVentanaEventos(ahora), $lte: ahora}}`, con `lean()` y proyección `{calle, tipo, valor, usuario, fecha}`, servida por el índice `{calle: 1, fecha: -1}` (advisory R4-001). Los eventos de calles borradas no se leen (advisory A2).
+3. `calcularDisponibilidad` por calle con sus eventos. El `usuario` solo se usa para deduplicar; nunca sale en la respuesta.
 
 ## Niveles
 
@@ -52,6 +63,20 @@ Se mira primero la señal más fiable y reciente. Prioridad: **1 > 1b > 2 > 3**.
   - Con menos de 3 llegadas, `historico` es `null`.
 - **Hora de Madrid:** el día y la hora locales se obtienen con `Intl.DateTimeFormat` y `timeZone: "Europe/Madrid"`, así que el cambio de hora (último domingo de marzo y de octubre) se respeta: las 10:30 de un domingo de verano (08:30 UTC) se comparan con las 10:30 del domingo anterior en invierno (09:30 UTC). Un domingo a las 23:30 UTC es lunes 00:30 en Madrid y cuenta como laborable.
 - `historico` se devuelve también cuando el nivel es `1` o `1b`, para que la ficha de la calle lo muestre.
+
+## Límites por usuario (S14)
+
+Una sola cuenta no debe controlar la señal de una calle (advisories R1-001 y R1-002). Antes de calcular, por calle:
+
+- **Niveles 1 y 1b:** de cada `usuario` solo cuenta su **último** `hueco_libre` y su **último** `huecos_vistos`; los anteriores se descartan antes de recorrer los consumos. Ejemplo: Ana avisa dos huecos (09:50 y 09:55) y Luis aparca a las 09:57 → el aparcado de Luis consume el de las 09:55 (el único de Ana que cuenta) y la calle pasa a nivel 3. Con dos usuarias distintas quedaría un hueco.
+  - Aparcar y liberar en bucle deja como mucho un hueco de ese usuario.
+  - Los `aparcado` no se deduplican: siempre pueden consumir un hueco.
+- **Base histórica:** cada `usuario` cuenta como mucho **una llegada por calle y por día y hora locales** (`Europe/Madrid`, p. ej. lunes 14/12 de 10:00 a 10:59); si envía varias, cuenta la **última**. El mismo usuario en días distintos cuenta una vez por día.
+- Los eventos **sin `usuario`** (p. ej. una cámara futura, `fuente: "camara"`) no se deduplican.
+- Además, `POST /api/calle/:calleId/eventos` responde `429` "Ya has avisado hace poco en esta calle" si el mismo usuario repite el mismo `tipo` en la misma calle en menos de 10 min, y no guarda nada ([flujos](../aparcamiento/flows.md#avisos-de-vecinos-post-apicallecalleideventos)).
+- **Riesgo residual:** varias cuentas coordinadas siguen pudiendo mover la señal de una calle (cada una cuenta una vez). Ver [modelo de amenazas](../../security/threat-model.md).
+
+Tests: `one usuario cannot control a calle (S14)` en `tests/disponibilidad.test.mjs` y `one usuario repeating events cannot steer the calle` en `tests/publico.test.mjs`.
 
 ## Constantes (hipótesis)
 

@@ -56,6 +56,7 @@ A continuación se detallan los endpoints disponibles.
 | :------- | :-------------------------- | :----------------------------------------- | :--------------------- | :--------- |
 | `GET`    | `/`                         | Obtiene todas las calles.                  | **Sí**                 | No         |
 | `POST`   | `/`                         | Crea una nueva calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
+| `GET`    | `/publico`                  | Mapa público, **sin login**: `[{_id, name, positionMarker, disponibilidad, historico}]` por calle ([niveles](docs/features/calles/disponibilidad.md)). Nunca devuelve coches, dueños, usuarios, `ocupadosExternos`, plazas ni favoritos. Ignora la cabecera `Authorization`. | No                     | No         |
 | `GET`    | `/:calleId`                 | Obtiene los detalles de una calle.         | **Sí**                 | No         |
 | `PATCH`  | `/:calleId`                 | Actualiza una calle (400 si los datos no son válidos). | **Sí**                 | **Sí**     |
 | `DELETE` | `/:calleId`                 | Elimina una calle.                         | **Sí**                 | **Sí**     |
@@ -64,7 +65,7 @@ A continuación se detallan los endpoints disponibles.
 | `DELETE` | `/favoritos/:calleId`       | Elimina una calle de favoritos (400 si el id no es válido). | **Sí**                 | No         |
 | `POST`   | `/:calleId/coches/:cocheId` | Aparca un coche propio en la calle; si estaba en otra, lo mueve. Solo el dueño. No se bloquea aunque la calle esté llena (sin `409`). Guarda un evento `aparcado` si el coche no estaba ya en esa calle. | **Sí**                 | No         |
 | `DELETE` | `/:calleId/coches/:cocheId` | Quita un coche de una calle (liberar). El dueño o un admin. Si es el dueño y el coche estaba ahí, guarda un evento `hueco_libre`. | **Sí**                 | No         |
-| `POST`   | `/:calleId/eventos`         | Aviso de un vecino: `{tipo:"huecos_vistos", valor:"ninguno"\|"pocos"\|"varios"}` o `{tipo:"habia_sitio"\|"no_habia_sitio"}`. `201` con el evento; `400` con otro tipo (incluidos `aparcado` y `hueco_libre`) o un `valor` no válido; `404` si la calle no existe. | **Sí**                 | No         |
+| `POST`   | `/:calleId/eventos`         | Aviso de un vecino: `{tipo:"huecos_vistos", valor:"ninguno"\|"pocos"\|"varios"}` o `{tipo:"habia_sitio"\|"no_habia_sitio"}`. `201` con el evento; `400` con otro tipo (incluidos `aparcado` y `hueco_libre`) o un `valor` no válido; `404` si la calle no existe; `429` `{errorMessage: "Ya has avisado hace poco en esta calle"}` si el mismo usuario envió el mismo tipo en esa calle en los últimos 10 min (no se guarda nada). | **Sí**                 | No         |
 
 ### Coches (`/api/car`)
 
@@ -141,6 +142,22 @@ Al crear o editar una calle o un coche (`POST`/`PATCH` de `/api/calle` y `/api/c
 | `valor` en `habia_sitio` / `no_habia_sitio`           | `Solo los eventos huecos_vistos llevan valor`                              |
 
 Si fallan varios campos a la vez, los mensajes van juntos separados por `. `.
+
+### Respuesta del mapa público (`GET /api/calle/publico`)
+
+```json
+[
+  {
+    "_id": "…",
+    "name": "Feria",
+    "positionMarker": [37.4, -5.98],
+    "disponibilidad": { "nivel": "1", "tipo": "hueco_avisado", "minutos": 4 },
+    "historico": { "categoria": "a_veces", "llegadas": 3 }
+  }
+]
+```
+
+`disponibilidad` es una de `{nivel:"1", tipo:"hueco_avisado", minutos}`, `{nivel:"1b", tipo:"huecos_vistos", valor, minutos}`, `{nivel:"2", tipo:"historico", categoria, llegadas}` o `{nivel:"3", tipo:"sin_datos"}`; `historico` es `{categoria, llegadas}` o `null`. Reglas y límites por usuario: [disponibilidad.md](docs/features/calles/disponibilidad.md). Qué datos son públicos: [clasificación de datos](docs/security/data-classification.md).
 
 En el registro (`POST /api/auth/signup`), un `username` o `email` ya usado responde `409` con `El nombre de usuario o el email ya están en uso.`, también si llegan dos registros iguales a la vez.
 

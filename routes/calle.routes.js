@@ -5,7 +5,11 @@ const User = require("../models/User.model");
 const Cars = require("../models/Cars.models")
 const Eventos = require("../models/Eventos.model")
 const { TIPOS_DE_VECINO } = require("../models/Eventos.model")
-const { TIPO_EVENTO_VECINO_MSG, VALOR_SOLO_HUECOS_MSG } = require("../models/messages")
+const { TIPO_EVENTO_VECINO_MSG, VALOR_SOLO_HUECOS_MSG, AVISO_REPETIDO_MSG } = require("../models/messages")
+const { calcularDisponibilidad, inicioVentanaEventos } = require("../services/disponibilidad")
+
+// un usuario no puede repetir el mismo aviso en la misma calle hasta pasados estos minutos (S14)
+const ESPERA_AVISO_REPETIDO_MIN = 10
 const {isAuthenticated, isAdmin} = require("../middlewares/auth.middlewares.js");
 
 
@@ -15,6 +19,38 @@ router.get("/", isAuthenticated, async (req, res, next) => {
   const response = await Calles.find().populate("coches")
 
   //2. enviarlos al cliente
+  res.status(200).json(response)
+})
+
+// GET "/api/calle/publico" => mapa público, SIN login (S7). Solo devuelve
+// {_id, name, positionMarker, disponibilidad, historico} de cada calle: nunca
+// coches, dueños, usuarios, ocupadosExternos, plazas ni favoritos.
+// Va antes de "/:calleId" para que "publico" no se tome como un id.
+router.get("/publico", async (req, res, next) => {
+  const ahora = new Date()
+
+  // lean y proyección: solo los campos públicos, sin virtuales (numOcupados/numLibres)
+  const calles = await Calles.find({}, { name: 1, positionMarker: 1 }).lean()
+
+  // UNA consulta para todas las calles, solo de la ventana que influye en el cálculo,
+  // servida por el índice {calle, fecha}. Al filtrar por las calles que existen se
+  // ignoran los eventos de calles borradas.
+  const eventos = await Eventos.find(
+    { calle: { $in: calles.map((c) => c._id) }, fecha: { $gt: inicioVentanaEventos(ahora), $lte: ahora } },
+    { _id: 0, calle: 1, tipo: 1, valor: 1, usuario: 1, fecha: 1 }
+  ).lean()
+
+  const eventosPorCalle = new Map()
+  for (const evento of eventos) {
+    const id = String(evento.calle)
+    if (!eventosPorCalle.has(id)) eventosPorCalle.set(id, [])
+    eventosPorCalle.get(id).push(evento)
+  }
+
+  const response = calles.map((calle) => {
+    const { disponibilidad, historico } = calcularDisponibilidad(eventosPorCalle.get(String(calle._id)) || [], ahora)
+    return { _id: calle._id, name: calle.name, positionMarker: calle.positionMarker ?? [], disponibilidad, historico }
+  })
   res.status(200).json(response)
 })
 
@@ -248,8 +284,24 @@ router.post("/:calleId/eventos", isAuthenticated, async (req, res, next) => {
   }
 
   // usuario, fuente y fecha los pone el servidor; los del cliente se ignoran.
-  // Un valor que no cumple el modelo responde 400 (ValidationError).
-  const evento = await Eventos.create({ calle: calleId, tipo, valor, usuario: req.payload._id, fuente: "vecino" })
+  // Un valor que no cumple el modelo responde 400 (ValidationError), antes que el 429.
+  const evento = new Eventos({ calle: calleId, tipo, valor, usuario: req.payload._id, fuente: "vecino" })
+  await evento.validate()
+
+  // límite de abuso (S14): el mismo usuario no repite el mismo tipo en la misma calle
+  // durante ESPERA_AVISO_REPETIDO_MIN; no se guarda nada. Otros usuarios y otros tipos sí pueden.
+  const repetido = await Eventos.exists({
+    calle: calleId,
+    usuario: req.payload._id,
+    tipo,
+    fecha: { $gt: new Date(Date.now() - ESPERA_AVISO_REPETIDO_MIN * 60 * 1000) }
+  })
+  if (repetido) {
+    res.status(429).json({ errorMessage: AVISO_REPETIDO_MSG })
+    return;
+  }
+
+  await evento.save()
 
   // se devuelve el evento sin el usuario
   const { _id, calle, fuente, fecha } = evento

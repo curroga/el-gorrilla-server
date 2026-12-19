@@ -1,5 +1,7 @@
 // Niveles de disponibilidad de una calle (S6), calculados al leer a partir de
 // sus eventos (ADR 0004). Funciones puras: no tocan la base de datos.
+// Límites de abuso (S14): cada usuario cuenta una sola vez por calle en los
+// niveles 1/1b y una sola llegada por día y hora local en la base histórica.
 // Doc: docs/features/calles/disponibilidad.md
 
 // Todas las constantes son HIPÓTESIS iniciales de la propuesta de producto (§3);
@@ -31,6 +33,9 @@ const formatoDe = (zonaHoraria) => {
     formatos.set(zonaHoraria, new Intl.DateTimeFormat("en-US", {
       timeZone: zonaHoraria,
       weekday: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
       hourCycle: "h23"
     }))
@@ -38,12 +43,46 @@ const formatoDe = (zonaHoraria) => {
   return formatos.get(zonaHoraria)
 }
 
-// franja local: tipo de día (laborable / fin de semana) y hora en la zona horaria
-const franjaDe = (ms, zonaHoraria) => {
-  const partes = formatoDe(zonaHoraria).formatToParts(new Date(ms))
-  const weekday = partes.find((p) => p.type === "weekday").value
-  const hora = Number(partes.find((p) => p.type === "hour").value)
-  return `${FIN_DE_SEMANA.has(weekday) ? "fin_de_semana" : "laborable"}-${hora}`
+// partes locales de una fecha en la zona horaria:
+// - franja: tipo de día (laborable / fin de semana) y hora, para la base histórica
+// - diaHora: día del calendario y hora, para contar una llegada por usuario y franja
+const localDe = (ms, zonaHoraria) => {
+  const partes = Object.fromEntries(formatoDe(zonaHoraria).formatToParts(new Date(ms)).map((p) => [p.type, p.value]))
+  const hora = Number(partes.hour)
+  return {
+    franja: `${FIN_DE_SEMANA.has(partes.weekday) ? "fin_de_semana" : "laborable"}-${hora}`,
+    diaHora: `${partes.year}-${partes.month}-${partes.day}-${hora}`
+  }
+}
+
+const ES_LLEGADA = new Set(["aparcado", "habia_sitio", "no_habia_sitio"])
+
+// Deja solo el último evento de cada usuario por clave (eventos ordenados por fecha).
+// No se deduplican los eventos sin usuario (p. ej. una cámara futura) ni aquellos
+// para los que claveDe devuelve null.
+const ultimoPorUsuario = (eventos, claveDe) => {
+  const claveCompleta = (e) => {
+    const clave = e.usuario === null ? null : claveDe(e)
+    return clave === null ? null : `${e.usuario}|${clave}`
+  }
+  const ultimo = new Map()
+  eventos.forEach((e, i) => {
+    const clave = claveCompleta(e)
+    if (clave !== null) ultimo.set(clave, i)
+  })
+  return eventos.filter((e, i) => {
+    const clave = claveCompleta(e)
+    return clave === null || ultimo.get(clave) === i
+  })
+}
+
+const ES_AVISO = new Set(["hueco_libre", "huecos_vistos"])
+
+// Primer instante (excluido) de los eventos que pueden influir en el cálculo:
+// los avisos (15 min) caben de sobra en la ventana de la base histórica.
+const inicioVentanaEventos = (ahora, config = {}) => {
+  const cfg = { ...CONFIG, ...config }
+  return new Date(new Date(ahora).getTime() - cfg.semanasHistorico * SEMANA)
 }
 
 // orden temporal; a igual fecha, aparcado va antes que hueco_libre para que un
@@ -51,15 +90,17 @@ const franjaDe = (ms, zonaHoraria) => {
 const ordenEnMismaFecha = (tipo) => (tipo === "aparcado" ? 0 : 1)
 
 // Base histórica de la franja de `ahora`, o null si hay menos de llegadasMinimas.
+// Cada usuario cuenta como mucho una llegada por día y hora local: la última.
 function calcularHistorico(eventos, ahoraMs, config) {
-  const desde = ahoraMs - config.semanasHistorico * SEMANA
-  const franja = franjaDe(ahoraMs, config.zonaHoraria)
+  const desde = inicioVentanaEventos(ahoraMs, config).getTime()
+  const franja = localDe(ahoraMs, config.zonaHoraria).franja
+  const enFranja = eventos
+    .filter((e) => e.ms > desde && ES_LLEGADA.has(e.tipo))
+    .map((e) => ({ ...e, ...localDe(e.ms, config.zonaHoraria) }))
+    .filter((e) => e.franja === franja)
   let conSitio = 0
   let sinSitio = 0
-  for (const { tipo, ms } of eventos) {
-    if (ms <= desde) continue
-    if (tipo !== "aparcado" && tipo !== "habia_sitio" && tipo !== "no_habia_sitio") continue
-    if (franjaDe(ms, config.zonaHoraria) !== franja) continue
+  for (const { tipo } of ultimoPorUsuario(enFranja, (e) => e.diaHora)) {
     if (tipo === "no_habia_sitio") sinSitio++
     else conSitio++
   }
@@ -88,7 +129,8 @@ function huecoAvisado(ordenados, ahoraMs, ventanaMs) {
 
 /**
  * Disponibilidad de UNA calle a partir de sus eventos.
- * @param {Array<{tipo: string, valor?: string, fecha: Date|string|number}>} eventos en cualquier orden
+ * @param {Array<{tipo: string, valor?: string, usuario?: any, fecha: Date|string|number}>} eventos en
+ *   cualquier orden; `usuario` (ObjectId o texto) activa la deduplicación por usuario (S14)
  * @param {Date|number} ahora
  * @param {Partial<typeof CONFIG>} [config] sustituye constantes de CONFIG
  * @returns {{disponibilidad: object, historico: {categoria: string, llegadas: number}|null}}
@@ -100,19 +142,26 @@ function calcularDisponibilidad(eventos, ahora, config = {}) {
 
   // se ignoran fechas inválidas y eventos con fecha futura
   const ordenados = (eventos || [])
-    .map((e) => ({ tipo: e.tipo, valor: e.valor, ms: new Date(e.fecha).getTime() }))
+    .map((e) => ({
+      tipo: e.tipo,
+      valor: e.valor,
+      usuario: e.usuario == null ? null : String(e.usuario),
+      ms: new Date(e.fecha).getTime()
+    }))
     .filter((e) => Number.isFinite(e.ms) && e.ms <= ahoraMs)
     .sort((a, b) => a.ms - b.ms || ordenEnMismaFecha(a.tipo) - ordenEnMismaFecha(b.tipo))
 
   const historico = calcularHistorico(ordenados, ahoraMs, cfg)
   const minutosDesde = (ms) => Math.floor((ahoraMs - ms) / MINUTO)
 
-  const hueco = huecoAvisado(ordenados, ahoraMs, ventanaMs)
+  // niveles 1 y 1b: de cada usuario solo cuenta su último hueco_libre y su último huecos_vistos
+  const avisos = ultimoPorUsuario(ordenados, (e) => (ES_AVISO.has(e.tipo) ? e.tipo : null))
+  const hueco = huecoAvisado(avisos, ahoraMs, ventanaMs)
   if (hueco !== null) {
     return { disponibilidad: { nivel: "1", tipo: "hueco_avisado", minutos: minutosDesde(hueco) }, historico }
   }
 
-  const vistos = ordenados.filter((e) => e.tipo === "huecos_vistos" && ahoraMs - e.ms < ventanaMs).pop()
+  const vistos = avisos.filter((e) => e.tipo === "huecos_vistos" && ahoraMs - e.ms < ventanaMs).pop()
   if (vistos) {
     return {
       disponibilidad: { nivel: "1b", tipo: "huecos_vistos", valor: vistos.valor, minutos: minutosDesde(vistos.ms) },
@@ -127,4 +176,4 @@ function calcularDisponibilidad(eventos, ahora, config = {}) {
   return { disponibilidad: { nivel: "3", tipo: "sin_datos" }, historico: null }
 }
 
-module.exports = { CONFIG, calcularDisponibilidad }
+module.exports = { CONFIG, calcularDisponibilidad, inicioVentanaEventos }
