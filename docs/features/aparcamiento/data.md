@@ -47,8 +47,8 @@ Colección MongoDB: `eventos` (modelo `Eventos`, `models/Eventos.model.js`). Ín
 |---|---|
 | `tipo` distinto de `huecos_vistos`, `habia_sitio`, `no_habia_sitio` (incluidos `aparcado`, `hueco_libre`, ausente o no texto) | `El tipo de evento debe ser huecos_vistos, habia_sitio o no_habia_sitio` |
 | `huecos_vistos` sin `valor` (o vacío) | `Indica cuántos huecos viste: ninguno, pocos o varios` |
-| `valor` desconocido o que no es texto | `El valor debe ser ninguno, pocos o varios` |
-| `valor` en `habia_sitio` / `no_habia_sitio` | `Solo los eventos huecos_vistos llevan valor` |
+| `huecos_vistos` con un `valor` desconocido o que no es texto | `El valor debe ser ninguno, pocos o varios` |
+| Cualquier `valor` en `habia_sitio` / `no_habia_sitio`, también `null` o vacío (la ruta lo comprueba antes de crear el evento) | `Solo los eventos huecos_vistos llevan valor` |
 
 Los mensajes están en `models/messages.js`; `VALOR_EVENTO_MSG` está registrado en `CUSTOM_CAST_MESSAGES` para que un `valor` de tipo equivocado reciba su propio mensaje.
 
