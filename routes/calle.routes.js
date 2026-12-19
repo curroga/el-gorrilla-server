@@ -99,8 +99,17 @@ router.get("/:calleId", isAuthenticated, async (req, res, next) => {
 router.delete("/:calleId", isAuthenticated, isAdmin, async (req, res, next) => {
   const { calleId } = req.params
 
-  // borrar el documento por su id
-  const deleted = await Calles.findByIdAndDelete(calleId)
+  const deleted = await mongoose.connection.transaction(async (session) => {
+    const calle = await Calles.findByIdAndDelete(calleId, { session })
+    if (calle?.coches?.length) {
+      await Cars.updateMany(
+        { _id: { $in: calle.coches } },
+        { $unset: { aparcadoDesde: 1 } },
+        { session, timestamps: false }
+      )
+    }
+    return calle
+  })
   if (!deleted) {
     res.status(404).json("Calle no encontrada")
     return;
@@ -205,9 +214,10 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
     }
 
     // volver a aparcar en la misma calle no es una llegada nueva: no se escribe evento
-    const yaEstaba = (calle.coches || []).some((id) => String(id) === String(cocheId))
+    const yaEstaba = (calle.coches || []).some((id) => id?.equals(cocheId))
     if (!yaEstaba) {
-      await Eventos.create([{ calle: calleId, tipo: "aparcado", usuario: req.payload._id }], { session })
+      const [evento] = await Eventos.create([{ calle: calleId, tipo: "aparcado", usuario: req.payload._id }], { session })
+      await Cars.updateOne({ _id: cocheId }, { $set: { aparcadoDesde: evento.fecha } }, { session, timestamps: false })
     }
 
     // si el coche estaba aparcado en otra calle, se mueve: se quita de las demás
@@ -244,7 +254,10 @@ router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, nex
   const calle = await mongoose.connection.transaction(async (session) => {
     // la calle de antes del cambio dice si el coche estaba de verdad en ella
     const antes = await Calles.findOneAndUpdate({ _id: calleId }, { $pull: { coches: cocheId } }, { session })
-    const estaba = antes && (antes.coches || []).some((id) => String(id) === String(cocheId))
+    const estaba = antes && (antes.coches || []).some((id) => id?.equals(cocheId))
+    if (estaba) {
+      await Cars.updateOne({ _id: cocheId }, { $unset: { aparcadoDesde: 1 } }, { session, timestamps: false })
+    }
     if (estaba && esDueño) {
       await Eventos.create([{ calle: calleId, tipo: "hueco_libre", usuario: req.payload._id }], { session })
     }

@@ -16,6 +16,117 @@ const storedEvents = () => eventos().find().sort({ _id: 1 }).toArray();
 const cochesOf = async (calle) => (await Calles.findById(calle._id)).coches.map(String);
 const snapshot = async () => JSON.stringify(await Calles.find().sort({ _id: 1 }).lean());
 
+const myCars = async (auth) => (await api().get("/api/car").set("Authorization", auth).expect(200)).body;
+
+describe("aparcadoDesde (S9)", () => {
+  it("keeps the arrival across edits, repeat parks and unrelated removals, resets on move and clears on departure", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const a = await createCalle();
+    const b = await createCalle({ name: "Relator" });
+    const pathA = `/api/calle/${a._id}/coches/${car._id}`;
+    const pathB = `/api/calle/${b._id}/coches/${car._id}`;
+    await api().post(pathA).set("Authorization", auth).expect(200);
+    const [{ aparcadoDesde }] = await myCars(auth);
+    expect(aparcadoDesde).toBe((await storedEvents())[0].fecha.toISOString());
+
+    await api().patch(`/api/car/${car._id}`).set("Authorization", auth)
+      .send({ color: "azul", aparcadoDesde: "2000-01-01" }).expect(200);
+    await api().post(pathA).set("Authorization", auth).expect(200);
+    await api().delete(pathB).set("Authorization", auth).expect(200);
+    expect((await myCars(auth))[0]).toMatchObject({ color: "azul", aparcadoDesde });
+
+    await api().post(pathB).set("Authorization", auth).expect(200);
+    const moved = (await myCars(auth))[0].aparcadoDesde;
+    expect(moved).toBe((await storedEvents())[1].fecha.toISOString());
+    expect(Date.parse(moved)).toBeGreaterThan(Date.parse(aparcadoDesde));
+    await api().delete(pathB).set("Authorization", auth).expect(200);
+    expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
+  });
+
+  it("does not infer legacy arrivals or expose another car's time; admin cleanup clears it", async () => {
+    const { user, auth } = await loginAs();
+    const { auth: admin } = await loginAs({ username: "admin", role: "admin" });
+    const legacy = await ownCar(user._id);
+    const car = await ownCar(user._id, "León");
+    const calle = await createCalle({ coches: [legacy._id] });
+    const path = `/api/calle/${calle._id}/coches/${car._id}`;
+    await api().post(path).set("Authorization", auth).expect(200);
+    await api().post(`/api/calle/${calle._id}/coches/${legacy._id}`).set("Authorization", auth).expect(200);
+    const cars = await myCars(auth);
+    expect(cars.find(c => c.modelo === "Ibiza")).not.toHaveProperty("aparcadoDesde");
+    expect(cars.find(c => c.modelo === "León").aparcadoDesde).toEqual(expect.any(String));
+    expect(await myCars(admin)).toEqual([]);
+    await api().get(`/api/car/${car._id}`).set("Authorization", admin).expect(404, '"Coche no encontrado"');
+    for (const url of ["/api/calle", `/api/calle/${calle._id}`, "/api/calle/publico"]) {
+      const req = api().get(url);
+      if (!url.endsWith("/publico")) req.set("Authorization", admin);
+      expect((await req.expect(200)).text).not.toContain("aparcadoDesde");
+    }
+    await api().delete(path).set("Authorization", admin).expect(200);
+    for (const own of await myCars(auth)) expect(own).not.toHaveProperty("aparcadoDesde");
+  });
+
+  it.each(["post", "delete"])("treats uppercase car IDs as the same car on %s", async (method) => {
+    const { user, auth } = await loginAs();
+    const carId = "abcdefabcdefabcdefabcdef";
+    await Cars.create({ _id: carId, modelo: "Ibiza", matricula: "1234ABC", owner: user._id });
+    const calle = await createCalle();
+    const streetPath = `/api/calle/${calle._id}`;
+    await api().post(`${streetPath}/coches/${carId}`).set("Authorization", auth).expect(200);
+    const before = await myCars(auth);
+    expect(before[0]).toHaveProperty("aparcadoDesde");
+
+    const repeats = method === "post";
+    await api()[method](`${streetPath}/coches/${carId.toUpperCase()}`).set("Authorization", auth)
+      .expect(200, { message: repeats ? "Coche añadido a la calle" : "Coche quitado de la calle" });
+
+    const { aparcadoDesde, ...withoutArrival } = before[0];
+    const street = await api().get(streetPath).set("Authorization", auth).expect(200);
+    expect({
+      cars: await myCars(auth),
+      streetCars: street.body.coches.map(car => car._id),
+      types: (await storedEvents()).map(event => event.tipo),
+    }).toEqual({
+      cars: repeats ? before : [withoutArrival],
+      streetCars: repeats ? [carId] : [],
+      types: repeats ? ["aparcado"] : ["aparcado", "hueco_libre"],
+    });
+  });
+
+  it("rolls back occupied street deletion when clearing arrival times fails", async () => {
+    const { user, auth } = await loginAs({ role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    const path = `/api/calle/${calle._id}`;
+    await api().post(`${path}/coches/${car._id}`).set("Authorization", auth).expect(200);
+    const carsBefore = await myCars(auth);
+    expect(carsBefore[0]).toHaveProperty("aparcadoDesde");
+    const streetBefore = (await api().get(path).set("Authorization", auth).expect(200)).body;
+    const eventsBefore = await storedEvents();
+    const spy = vi.spyOn(Cars, "updateMany").mockRejectedValueOnce(new Error("simulated arrival cleanup failure"));
+    try {
+      await api().delete(path).set("Authorization", auth)
+        .expect(500, { message: "Internal server error. Check the server console" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await myCars(auth)).toEqual(carsBefore);
+    await api().get(path).set("Authorization", auth).expect(200, streetBefore);
+    expect(await storedEvents()).toEqual(eventsBefore);
+  });
+
+  it("clears arrivals when an admin deletes the occupied street", async () => {
+    const { user, auth } = await loginAs({ role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    await api().post(`/api/calle/${calle._id}/coches/${car._id}`).set("Authorization", auth).expect(200);
+    expect((await myCars(auth))[0]).toHaveProperty("aparcadoDesde");
+    await api().delete(`/api/calle/${calle._id}`).set("Authorization", auth).expect(200);
+    expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
+  });
+});
+
 describe("park writes an aparcado event (S3)", () => {
   it("stores one aparcado event with the user, fuente vecino and the current date", async () => {
     const { user, auth } = await loginAs();
@@ -111,6 +222,7 @@ describe("park writes an aparcado event (S3)", () => {
     expect(await storedEvents()).toEqual([]);
     expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
     expect(await cochesOf(calleB)).toEqual([]);
+    expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
   });
 });
 

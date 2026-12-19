@@ -8,7 +8,7 @@ const {isAuthenticated} = require("../middlewares/auth.middlewares.js");
 // GET "/api/car" => enviar el modelo de todos los coches
 router.get("/", isAuthenticated, async (req, res, next) => {
   //1. buscar en la base de datos todos los coches del usuario
-  const response = await Cars.find({owner: req.payload._id})
+  const response = await Cars.find({owner: req.payload._id}).select("+aparcadoDesde")
 
   //2. enviarlos al cliente
   res.status(200).json(response)
