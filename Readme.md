@@ -167,6 +167,20 @@ En el registro (`POST /api/auth/signup`), un `username` o `email` ya usado respo
 -   `isAdmin`: Comprueba si el usuario autenticado tiene el rol de `admin`. Se usa para proteger rutas de acceso restringido.
 ## Mantenimiento
 
+### Demo de la Macarena
+
+Usa una base nueva y exclusiva para la demo, nunca la del barrio. Con la réplica local en marcha, ejecuta desde el directorio del servidor:
+
+```bash
+export MONGODB_URI='mongodb://127.0.0.1:27017/macarena-demo?directConnection=true'
+npm run seed:demo
+npm run dev
+```
+
+El script requiere que el nombre de la base termine en `-demo`; si no, sale con código 1 antes de conectar. No lee `env/.env`. La API debe usar la misma URI de demo en esa terminal.
+
+Comprueba `GET /api/calle/publico`: verás Feria, Relator, San Luis, Parras, Castellar y Bustos Tavera con capacidades ficticias (no públicas). Los avisos sintéticos de Feria y Relator caducan en el mapa a los 15 minutos. No se crean cuentas. Ejecuta el script una sola vez por base: añade datos sin borrar los anteriores y repetirlo duplica las calles.
+
 ### Limpiar coches fantasma
 
 Antes, borrar un coche (`DELETE /api/car/:carId`) no lo sacaba de las calles donde estaba aparcado, así que su plaza quedaba ocupada para siempre. Ahora se saca al borrarlo; este script limpia los que quedaron de antes. Usa `MONGODB_URI` de `env/.env` o, si no existe, el MongoDB local de Docker. Requiere Node 22.9 o superior (`--env-file-if-exists`).
