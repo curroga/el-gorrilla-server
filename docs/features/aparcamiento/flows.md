@@ -110,9 +110,9 @@ sequenceDiagram
     else
         R->>C: exists({_id: cocheId, owner: payload._id}) → esDueño
     end
-    alt no es el dueño y (soloPropietario=1 o role distinto de admin)
+    alt no es el dueño y (soloPropietario presente o role distinto de admin)
         R-->>U: 404 "Coche no encontrado" (no cambia nada)
-    else dueño, o admin sin soloPropietario=1
+    else dueño, o admin sin soloPropietario
         R->>K: transacción: findOneAndUpdate({_id: calleId}, $pull coches) (calle de antes)
         opt esDueño y el coche estaba en esa calle
             R->>E: create hueco_libre {calle, usuario: payload._id, fuente: vecino}
@@ -129,7 +129,7 @@ sequenceDiagram
 
 El `$pull` y el `hueco_libre` van en una transacción: o se aplican los dos o ninguno. Un admin que libera un coche ajeno (o un id fantasma) hace limpieza: no escribe evento. Responde `200` también si el coche no estaba en esa calle, y entonces tampoco escribe evento (hallazgo `F-APARC-1` en el [README](README.md#hallazgos)).
 
-La acción «Me voy» usa `?soloPropietario=1`: solo el dueño puede liberar el coche, aunque la sesión activa sea de un administrador. Si no es el dueño, la ruta devuelve el mismo `404 "Coche no encontrado"` sin quitar el coche ni escribir un evento. Las llamadas sin ese parámetro conservan la limpieza de coches ajenos o fantasma por administradores.
+La acción «Me voy» usa `?soloPropietario=1`: solo el dueño puede liberar el coche, aunque la sesión activa sea de un administrador. Si no es el dueño, la ruta devuelve el mismo `404 "Coche no encontrado"` sin quitar el coche ni escribir un evento. Cualquier aparición del parámetro, aunque esté repetido, vacío o con otro valor, activa la misma restricción: la ruta falla cerrada. Las llamadas sin ese parámetro conservan la limpieza de coches ajenos o fantasma por administradores.
 
 ## Avisos de vecinos (`POST /api/calle/:calleId/eventos`)
 

@@ -505,6 +505,29 @@ describe("unpark writes hueco_libre only for the owner (S3)", () => {
     });
   });
 
+  it.each([
+    ["repeated", "soloPropietario=1&soloPropietario=1"],
+    ["empty", "soloPropietario="],
+    ["other value", "soloPropietario=true"],
+  ])("soloPropietario %s still rejects a non-owner admin without changes (S9)", async (_caso, query) => {
+    const { user, auth: owner } = await loginAs({ username: "owner" });
+    const { auth: admin } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    const streetPath = `/api/calle/${calle._id}`;
+    const parkPath = `${streetPath}/coches/${car._id}`;
+    await api().post(parkPath).set("Authorization", owner).expect(200);
+    const streetBefore = (await api().get(streetPath).set("Authorization", owner).expect(200)).body;
+    const carsBefore = await myCars(owner);
+    const eventsBefore = await storedEvents();
+
+    await api().delete(`${parkPath}?${query}`).set("Authorization", admin).expect(404, '"Coche no encontrado"');
+
+    await api().get(streetPath).set("Authorization", owner).expect(200, streetBefore);
+    expect(await myCars(owner)).toEqual(carsBefore);
+    expect(await storedEvents()).toEqual(eventsBefore);
+  });
+
   it("an admin removing another user's car is cleanup and writes nothing", async () => {
     const { user: owner } = await loginAs({ username: "owner" });
     const { auth } = await loginAs({ username: "admin1", role: "admin" });

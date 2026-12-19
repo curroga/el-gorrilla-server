@@ -264,7 +264,8 @@ router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, nex
   }
   // solo el dueño avisa de un hueco libre; un admin quitando un coche ajeno es limpieza
   const esDueño = Boolean(await Cars.exists({ _id: cocheId, owner: req.payload._id }))
-  const soloPropietario = req.query.soloPropietario === "1"
+  // Cualquier aparición del parámetro (repetido, vacío u otro valor) exige al dueño: falla cerrado.
+  const soloPropietario = Object.hasOwn(req.query, "soloPropietario")
   if (!esDueño && (soloPropietario || req.payload.role !== "admin")) {
     res.status(404).json("Coche no encontrado")
     return;
