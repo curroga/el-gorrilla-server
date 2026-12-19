@@ -226,8 +226,27 @@ router.post("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, next)
       { $pull: { coches: cocheId } },
       { session }
     )
-    return { status: 200, body: { message: "Coche añadido a la calle" } }
+    return { status: 200, body: { message: "Coche añadido a la calle" }, yaEstaba }
   })
+
+  if (result.status === 200) {
+    const cabecera = "X-Preguntar-Huecos"
+    let preguntar = false
+    if (!result.yaEstaba) {
+      // S5: consultar los avisos después de confirmar el aparcamiento.
+      try {
+        preguntar = !(await Eventos.exists({
+          calle: calleId,
+          fecha: { $gt: new Date(Date.now() - 10 * 60 * 1000) },
+          tipo: { $in: ["hueco_libre", "huecos_vistos"] }
+        }))
+      } catch {
+        // La indicación es opcional; el aparcamiento ya se ha confirmado.
+      }
+    }
+    res.set(cabecera, preguntar ? "si" : "no")
+    res.append("Access-Control-Expose-Headers", cabecera)
+  }
 
   res.status(result.status).json(result.body)
 })
@@ -245,7 +264,8 @@ router.delete("/:calleId/coches/:cocheId", isAuthenticated, async (req, res, nex
   }
   // solo el dueño avisa de un hueco libre; un admin quitando un coche ajeno es limpieza
   const esDueño = Boolean(await Cars.exists({ _id: cocheId, owner: req.payload._id }))
-  if (!esDueño && req.payload.role !== "admin") {
+  const soloPropietario = req.query.soloPropietario === "1"
+  if (!esDueño && (soloPropietario || req.payload.role !== "admin")) {
     res.status(404).json("Coche no encontrado")
     return;
   }

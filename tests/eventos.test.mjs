@@ -165,17 +165,21 @@ describe("park writes an aparcado event (S3)", () => {
     expect(evento.fecha.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
   });
 
-  it("re-parking the same car in the same calle writes no second event", async () => {
+  it("re-parking the same car in the same calle writes no second event and suppresses the survey", async () => {
     const { user, auth } = await loginAs();
     const car = await ownCar(user._id);
     const calle = await createCalle();
     const path = `/api/calle/${calle._id}/coches/${car._id}`;
+    const origin = process.env.ORIGIN || "http://localhost:3000";
 
-    await api().post(path).set("Authorization", auth).expect(200);
-    const again = await api().post(path).set("Authorization", auth);
-
-    expect(again.status).toBe(200);
-    expect(again.body).toEqual({ message: "Coche añadido a la calle" });
+    const first = await api().post(path).set("Authorization", auth)
+      .expect(200, { message: "Coche añadido a la calle" });
+    await api().post(path).set({ Authorization: auth, Origin: origin })
+      .expect(200, { message: "Coche añadido a la calle" })
+      .expect("X-Preguntar-Huecos", "no")
+      .expect("Access-Control-Allow-Origin", origin)
+      .expect("Access-Control-Expose-Headers", "X-Preguntar-Huecos");
+    expect(first.headers["x-preguntar-huecos"]).toBe("si");
     expect(await storedEvents()).toHaveLength(1);
     expect(await cochesOf(calle)).toEqual([car._id.toString()]);
   });
@@ -217,6 +221,16 @@ describe("park writes an aparcado event (S3)", () => {
       "Calle no encontrada",
       { errorMessage: "Recurso no encontrado" },
     ]);
+    for (const res of responses) {
+      expect(res.headers["x-preguntar-huecos"]).toBeUndefined();
+      expect(res.headers["access-control-expose-headers"]).toBeUndefined();
+    }
+    await api().post(`/api/calle/${calle._id}/coches/${propio._id}`)
+      .expect(401, { errorMessage: "Token no valido o no hay token" })
+      .expect((res) => {
+        expect(res.headers["x-preguntar-huecos"]).toBeUndefined();
+        expect(res.headers["access-control-expose-headers"]).toBeUndefined();
+      });
     expect(await storedEvents()).toEqual([]);
     expect(await snapshot()).toBe(before);
   });
@@ -238,6 +252,83 @@ describe("park writes an aparcado event (S3)", () => {
     expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
     expect(await cochesOf(calleB)).toEqual([]);
     expect((await myCars(auth))[0]).not.toHaveProperty("aparcadoDesde");
+  });
+});
+
+describe("X-Preguntar-Huecos (S5)", () => {
+  const MIN = 60 * 1000;
+  const parked = { message: "Coche añadido a la calle" };
+
+  it("suppresses the survey for a fresh report hidden by public level 1", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    const fecha = Eventos.schema.path("fecha");
+    const originalDefault = fecha.defaultValue;
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T09:00:00Z") });
+    try {
+      fecha.default(() => Date.now());
+      await Eventos.create([
+        { calle: calle._id, tipo: "hueco_libre", fecha: new Date(Date.now() - 13 * MIN) },
+        { calle: calle._id, tipo: "hueco_libre", fecha: new Date(Date.now() - 12 * MIN) },
+        { calle: calle._id, tipo: "huecos_vistos", valor: "pocos", fecha: new Date(Date.now() - 2 * MIN) },
+      ]);
+      await api().get("/api/calle/publico").expect(200).expect((res) => {
+        expect(res.body[0].disponibilidad).toEqual({ nivel: "1", tipo: "hueco_avisado", minutos: 12 });
+      });
+      const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`)
+        .set("Authorization", auth).expect(200, parked);
+      await api().get("/api/calle/publico").set("Origin", process.env.ORIGIN || "http://localhost:3000")
+        .expect(200, [{
+          _id: calle._id.toString(), name: calle.name, positionMarker: calle.positionMarker,
+          disponibilidad: { nivel: "1", tipo: "hueco_avisado", minutos: 12 }, historico: null,
+        }]).expect((publico) => {
+          expect(publico.headers["x-preguntar-huecos"]).toBeUndefined();
+          expect(publico.headers["access-control-expose-headers"]).toBeUndefined();
+        });
+      expect(res.headers["x-preguntar-huecos"]).toBe("no");
+    } finally {
+      vi.useRealTimers();
+      fecha.default(originalDefault);
+    }
+  });
+
+  it.each([[10 * MIN - 1, "no"], [10 * MIN, "si"]])(
+    "uses a strict ten-minute cutoff for hueco_libre (%i ms old)", async (age, hint) => {
+      const { user, auth } = await loginAs();
+      const car = await ownCar(user._id);
+      const calle = await createCalle();
+      const other = await createCalle({ name: "Relator" });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T09:00:00Z") });
+      try {
+        await Eventos.create([
+          { calle: calle._id, tipo: "hueco_libre", fecha: new Date(Date.now() - age) },
+          { calle: other._id, tipo: "huecos_vistos", valor: "varios", fecha: new Date() },
+        ]);
+        await api().post(`/api/calle/${calle._id}/coches/${car._id}`)
+          .set("Authorization", auth).expect(200, parked).expect("X-Preguntar-Huecos", hint);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps the parking and suppresses the survey if checking reports fails", async () => {
+    const { user, auth } = await loginAs();
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    const spy = vi.spyOn(Eventos, "exists").mockRejectedValueOnce(new Error("simulated report lookup failure"));
+    try {
+      const res = await api().post(`/api/calle/${calle._id}/coches/${car._id}`)
+        .set("Authorization", auth).expect(200, parked);
+      const street = await api().get(`/api/calle/${calle._id}`).set("Authorization", auth).expect(200);
+      expect(street.body.coches.map((c) => c._id)).toEqual([car._id.toString()]);
+      expect((await myCars(auth))[0].aparcadoDesde).toEqual(expect.any(String));
+      expect(res.headers["x-preguntar-huecos"]).toBe("no");
+      expect(spy).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -382,6 +473,36 @@ describe("unpark writes hueco_libre only for the owner (S3)", () => {
     expect(res.body).toEqual({ message: "Coche quitado de la calle" });
     expect(await storedEvents()).toEqual([]);
     expect(await cochesOf(calleA)).toEqual([car._id.toString()]);
+  });
+
+  it("soloPropietario rejects an admin who is not the owner, but lets the owner report departure (S9)", async () => {
+    const { user, auth: owner } = await loginAs({ username: "owner" });
+    const { auth: admin } = await loginAs({ username: "admin1", role: "admin" });
+    const car = await ownCar(user._id);
+    const calle = await createCalle();
+    const streetPath = `/api/calle/${calle._id}`;
+    const parkPath = `${streetPath}/coches/${car._id}`;
+    const leavePath = `${parkPath}?soloPropietario=1`;
+    await api().post(parkPath).set("Authorization", owner).expect(200);
+    const streetBefore = (await api().get(streetPath).set("Authorization", owner).expect(200)).body;
+    const carsBefore = await myCars(owner);
+    const eventsBefore = await storedEvents();
+
+    await api().delete(leavePath).set("Authorization", admin).expect(404, '"Coche no encontrado"');
+    await api().get(streetPath).set("Authorization", owner).expect(200, streetBefore);
+    expect(await myCars(owner)).toEqual(carsBefore);
+    expect(await storedEvents()).toEqual(eventsBefore);
+
+    await api().delete(leavePath).set("Authorization", owner).expect(200, { message: "Coche quitado de la calle" });
+    const streetAfter = await api().get(streetPath).set("Authorization", owner).expect(200);
+    expect(streetAfter.body.coches).toEqual([]);
+    expect((await myCars(owner))[0]).not.toHaveProperty("aparcadoDesde");
+    const eventsAfter = await storedEvents();
+    expect(eventsAfter).toHaveLength(2);
+    expect(eventsAfter).toContainEqual(eventsBefore[0]);
+    expect(eventsAfter.find((event) => event.tipo === "hueco_libre")).toMatchObject({
+      calle: calle._id, usuario: user._id, fuente: "vecino",
+    });
   });
 
   it("an admin removing another user's car is cleanup and writes nothing", async () => {
